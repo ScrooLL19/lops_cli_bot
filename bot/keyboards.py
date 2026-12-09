@@ -85,6 +85,32 @@ def main_menu(webapp_url: str | None) -> InlineKeyboardMarkup | None:
     )
 
 
+def nav_keyboard(webapp_url: str | None = None) -> InlineKeyboardMarkup:
+    """Инлайн-навигация по разделам бота (кнопки прямо в сообщениях)."""
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(text="☀️ Сегодня", callback_data="nav:today"),
+            InlineKeyboardButton(text="💰 Баланс", callback_data="nav:balance"),
+        ],
+        [
+            InlineKeyboardButton(text="📊 Статистика", callback_data="nav:stats"),
+            InlineKeyboardButton(text="🍽 Питание", callback_data="nav:food"),
+        ],
+        [
+            InlineKeyboardButton(text="💧 Вода", callback_data="nav:water"),
+            InlineKeyboardButton(text="💳 Долги", callback_data="nav:debts"),
+        ],
+        [
+            InlineKeyboardButton(text="📄 Отчёт", callback_data="nav:report"),
+        ],
+    ]
+    if webapp_url and webapp_url.startswith("https://"):
+        rows.append(
+            [InlineKeyboardButton(text="📊 Открыть дашборд", web_app=WebAppInfo(url=webapp_url))]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def dashboard_reply_keyboard(webapp_url: str | None) -> ReplyKeyboardMarkup | None:
     """Постоянная reply-кнопка «📊 Дашборд» у строки ввода (открывает Mini App)."""
     if not webapp_url or not webapp_url.startswith("https://"):

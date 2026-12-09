@@ -258,6 +258,13 @@ button.danger { color: var(--danger); }
 /* Привычки: выбор, иконки, календарь */
 .habit-row.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .field-label { font-size: 13px; color: var(--muted); margin-bottom: -4px; }
+
+/* Привычки на сегодня (карточка «Сегодня») */
+.today-habit .th-mark { font-size: 18px; width: 22px; text-align: center; }
+.today-habit .progress { margin: 6px 0 0; height: 6px; }
+.today-habit.is-done { border-color: rgba(63, 185, 80, .5); }
+.today-habit.is-done .title { color: var(--success); }
+.today-habit.is-skip { opacity: .55; }
 .icon-picker { display: flex; flex-wrap: wrap; gap: 6px; }
 .icon-opt {
   font-size: 18px;

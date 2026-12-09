@@ -7,7 +7,7 @@ import json
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from core import access, runtime
 from core.config import get_settings
@@ -62,66 +62,16 @@ async def _maybe_alert_limits(user_id: int, message: Message) -> None:
     await notifications.dispatch_alerts(user_id, period, _send)
 
 
-@router.message(CommandStart())
-async def cmd_start(message: Message) -> None:
-    if not _is_allowed(message.from_user.id, message.from_user.username):
-        await access.record_request(message.from_user.id, message.from_user.username)
-        await message.answer("⛔ Доступ ограничен.")
-        return
-    await _ensure_user(message)
-    # Актуальный адрес Mini App: из .env или динамический (cloudflared Quick Tunnel).
-    webapp_url = runtime.get_webapp_url(settings.webapp_url)
-    await message.answer(
-        HELP_TEXT,
-        reply_markup=keyboards.dashboard_reply_keyboard(webapp_url),
-    )
-    menu = keyboards.main_menu(webapp_url)
-    if menu:
-        await message.answer("Открыть дашборд:", reply_markup=menu)
+def _nav_kb() -> InlineKeyboardMarkup:
+    """Инлайн-навигация по разделам (с кнопкой дашборда, если адрес задан)."""
+    return keyboards.nav_keyboard(runtime.get_webapp_url(settings.webapp_url))
 
 
-@router.message(Command("help"))
-async def cmd_help(message: Message) -> None:
-    if not _is_allowed(message.from_user.id, message.from_user.username):
-        return
-    await message.answer(HELP_TEXT)
+async def _today_text(user_id: int) -> str:
+    return await notifications.format_morning_briefing(user_id)
 
 
-@router.message(Command("today"))
-async def cmd_today(message: Message) -> None:
-    if not _is_allowed(message.from_user.id, message.from_user.username):
-        return
-    await _ensure_user(message)
-    text = await notifications.format_morning_briefing(message.from_user.id)
-    await message.answer(text)
-
-
-@router.message(Command("report"))
-async def cmd_report(message: Message) -> None:
-    if not _is_allowed(message.from_user.id, message.from_user.username):
-        return
-    await _ensure_user(message)
-    from aiogram.types import BufferedInputFile
-
-    content = await finance.build_month_xlsx(message.from_user.id)
-    document = BufferedInputFile(content, filename="lops_report.xlsx")
-    await message.answer_document(document, caption="📊 Отчёт за месяц")
-
-
-@router.message(Command("debts"))
-async def cmd_debts(message: Message) -> None:
-    if not _is_allowed(message.from_user.id, message.from_user.username):
-        return
-    await _ensure_user(message)
-    await message.answer(_format_debts(await finance.get_debts(message.from_user.id)))
-
-
-@router.message(Command("balance"))
-async def cmd_balance(message: Message) -> None:
-    if not _is_allowed(message.from_user.id, message.from_user.username):
-        return
-    await _ensure_user(message)
-    user_id = message.from_user.id
+async def _balance_text(user_id: int) -> str:
     totals = await finance.month_totals(user_id)
     lines = [
         "💰 <b>Баланс за месяц</b>",
@@ -135,15 +85,10 @@ async def cmd_balance(message: Message) -> None:
     if row and int(row["monthly_budget"] or 0) > 0:
         left = int(row["monthly_budget"]) - totals["expense"]
         lines.append(f"Остаток бюджета: <b>{finance.format_money(left)}</b>")
-    await message.answer("\n".join(lines))
+    return "\n".join(lines)
 
 
-@router.message(Command("stats"))
-async def cmd_stats(message: Message) -> None:
-    if not _is_allowed(message.from_user.id, message.from_user.username):
-        return
-    await _ensure_user(message)
-    user_id = message.from_user.id
+async def _stats_text(user_id: int) -> str:
     totals = await finance.month_totals(user_id)
     categories = await finance.spending_by_category(user_id)
     fc = await finance.forecast(user_id)
@@ -168,15 +113,11 @@ async def cmd_stats(message: Message) -> None:
             f"{'⚠️ Перерасход' if over else '✅ В бюджете'}: "
             f"{finance.format_money(abs(fc['delta']))}"
         )
-    await message.answer("\n".join(lines))
+    return "\n".join(lines)
 
 
-@router.message(Command("food"))
-async def cmd_food(message: Message) -> None:
-    if not _is_allowed(message.from_user.id, message.from_user.username):
-        return
-    await _ensure_user(message)
-    summary = await nutrition.day_summary(message.from_user.id)
+async def _food_text(user_id: int) -> str:
+    summary = await nutrition.day_summary(user_id)
     totals, targets = summary["totals"], summary["targets"]
 
     def part(value: float, target: float, unit: str) -> str:
@@ -191,7 +132,95 @@ async def cmd_food(message: Message) -> None:
     ]
     if summary["entries"]:
         lines.append(f"Записей: {len(summary['entries'])}")
-    await message.answer("\n".join(lines))
+    return "\n".join(lines)
+
+
+async def _water_text(user_id: int) -> str:
+    water = await nutrition.water_summary(user_id)
+    return f"💧 Вода: <b>{water['total_ml']}</b> / {water['target_ml']} мл ({water['percent']}%)"
+
+
+async def _debts_text(user_id: int) -> str:
+    return _format_debts(await finance.get_debts(user_id))
+
+
+async def _send_report(message: Message, user_id: int) -> None:
+    from aiogram.types import BufferedInputFile
+
+    content = await finance.build_month_xlsx(user_id)
+    document = BufferedInputFile(content, filename="lops_report.xlsx")
+    await message.answer_document(document, caption="📊 Отчёт за месяц")
+
+
+@router.message(CommandStart())
+async def cmd_start(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        await access.record_request(message.from_user.id, message.from_user.username)
+        await message.answer("⛔ Доступ ограничен.")
+        return
+    await _ensure_user(message)
+    # Актуальный адрес Mini App: из .env или динамический (cloudflared Quick Tunnel).
+    webapp_url = runtime.get_webapp_url(settings.webapp_url)
+    await message.answer(
+        HELP_TEXT,
+        reply_markup=keyboards.dashboard_reply_keyboard(webapp_url),
+    )
+    await message.answer("Быстрый доступ:", reply_markup=_nav_kb())
+
+
+@router.message(Command("help"))
+async def cmd_help(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await message.answer(HELP_TEXT, reply_markup=_nav_kb())
+
+
+@router.message(Command("today"))
+async def cmd_today(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await _ensure_user(message)
+    await message.answer(await _today_text(message.from_user.id), reply_markup=_nav_kb())
+
+
+@router.message(Command("report"))
+async def cmd_report(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await _ensure_user(message)
+    await _send_report(message, message.from_user.id)
+
+
+@router.message(Command("debts"))
+async def cmd_debts(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await _ensure_user(message)
+    await message.answer(await _debts_text(message.from_user.id), reply_markup=_nav_kb())
+
+
+@router.message(Command("balance"))
+async def cmd_balance(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await _ensure_user(message)
+    await message.answer(await _balance_text(message.from_user.id), reply_markup=_nav_kb())
+
+
+@router.message(Command("stats"))
+async def cmd_stats(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await _ensure_user(message)
+    await message.answer(await _stats_text(message.from_user.id), reply_markup=_nav_kb())
+
+
+@router.message(Command("food"))
+async def cmd_food(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await _ensure_user(message)
+    await message.answer(await _food_text(message.from_user.id), reply_markup=_nav_kb())
 
 
 @router.message(Command("water"))
@@ -207,10 +236,7 @@ async def cmd_water(message: Message) -> None:
         if amount > 0:
             await nutrition.add_water(user_id, amount)
             prefix = f"💧 Добавлено {amount} мл\n"
-    water = await nutrition.water_summary(user_id)
-    await message.answer(
-        f"{prefix}💧 Вода: <b>{water['total_ml']}</b> / {water['target_ml']} мл ({water['percent']}%)"
-    )
+    await message.answer(prefix + await _water_text(user_id), reply_markup=_nav_kb())
 
 
 def _format_debts(debts: list[dict]) -> str:
@@ -343,6 +369,34 @@ async def handle_photo(message: Message) -> None:
 
 
 # --------------------------- Callback-кнопки ---------------------------
+
+
+@router.callback_query(F.data.startswith("nav:"))
+async def on_nav(callback: CallbackQuery) -> None:
+    if not _is_allowed(callback.from_user.id, callback.from_user.username):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await get_db().ensure_user(callback.from_user.id, callback.from_user.username)
+    target = callback.data.split(":", 1)[1]
+    user_id = callback.from_user.id
+    await callback.answer()
+    if callback.message is None:
+        return
+    if target == "report":
+        await _send_report(callback.message, user_id)
+        return
+    builders = {
+        "today": _today_text,
+        "balance": _balance_text,
+        "stats": _stats_text,
+        "food": _food_text,
+        "water": _water_text,
+        "debts": _debts_text,
+    }
+    builder = builders.get(target)
+    if builder is None:
+        return
+    await callback.message.answer(await builder(user_id), reply_markup=_nav_kb())
 
 
 @router.callback_query(F.data.startswith("tx:cancel:"))

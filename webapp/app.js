@@ -93,11 +93,32 @@ function writeCache(path, data) {
   try { localStorage.setItem(CACHE_PREFIX + path, JSON.stringify(data)); } catch (_) {}
 }
 
+// In-memory кэш на время сессии: убирает повторные сетевые запросы при
+// переключении вкладок (раньше каждый switchTab перезагружал всё заново).
+// TTL небольшой — данные остаются актуальными; мутации сбрасывают кэш целиком.
+const MEM_TTL_MS = 20000;
+const memCache = new Map();
+
+function memGet(path) {
+  const hit = memCache.get(path);
+  if (!hit) return undefined;
+  if (Date.now() - hit.ts > MEM_TTL_MS) { memCache.delete(path); return undefined; }
+  return hit.data;
+}
+
+function memSet(path, data) { memCache.set(path, { data, ts: Date.now() }); }
+
+function memClear() { memCache.clear(); }
+
 async function api(path, options = {}) {
   const initData = tg?.initData || initDataFromHash();
   const headers = { "X-Telegram-Init-Data": initData, ...(options.headers || {}) };
   if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   const method = (options.method || "GET").toUpperCase();
+  if (method === "GET") {
+    const fresh = memGet(path);
+    if (fresh !== undefined) return fresh;
+  }
   let res;
   try {
     res = await fetch(path, { ...options, headers });
@@ -123,13 +144,18 @@ async function api(path, options = {}) {
     try { detail = (await res.json()).detail || detail; } catch (_) {}
     throw new Error(detail);
   }
-  if (res.status === 204) return null;
+  if (res.status === 204) {
+    if (method !== "GET") memClear();
+    return null;
+  }
   const ct = res.headers.get("content-type") || "";
   if (ct.includes("application/json")) {
     const data = await res.json();
-    if (method === "GET") writeCache(path, data);
+    if (method === "GET") { memSet(path, data); writeCache(path, data); }
+    else memClear();
     return data;
   }
+  if (method !== "GET") memClear();
   return res.blob();
 }
 
@@ -284,12 +310,23 @@ async function renderToday() {
     <div class="muted">Потрачено ${fmt(b.spent)} из ${fmt(b.budget)} (${b.percent}%)</div>`;
 
   $("#today-habits").innerHTML = `<h2>Привычки на сегодня</h2>` + (data.habits.length ? data.habits.map((h) => {
-    const done = h.log && ["done", "frozen"].includes(h.log.status);
-    return `<div class="list-item">
-      <span>${done ? "✅" : "⬜"}</span>
-      <div class="grow"><div class="title">${esc(h.icon)} ${esc(h.title)}</div>
-      ${h.streak ? `<div class="sub streak">🔥 ${h.streak}</div>` : ""}</div>
-      <button class="icon" data-habit="${h.id}" data-done="${done ? 1 : 0}">${done ? "↩️" : "✔️"}</button>
+    const log = h.log || {};
+    const isDone = ["done", "frozen"].includes(log.status);
+    const isSkip = log.status === "skipped";
+    const isCounter = h.habit_type === "counter";
+    const value = Number(log.value || 0);
+    const target = Number(h.target_value || 1);
+    const pct = isCounter ? Math.min(100, Math.round((value / target) * 100)) : 0;
+    const mark = isDone ? "✅" : isSkip ? "⏭" : (isCounter && value > 0 ? "◐" : "⬜");
+    const cls = isDone ? " is-done" : isSkip ? " is-skip" : "";
+    const meta = isCounter
+      ? `<div class="sub">${value}/${target}${h.unit ? " " + esc(h.unit) : ""}${h.streak ? ` · 🔥 ${h.streak}` : ""}</div>
+         <div class="progress ${isDone ? "success" : ""}"><span style="width:${pct}%"></span></div>`
+      : `<div class="sub">${h.streak ? `🔥 ${h.streak}` : (isDone ? "выполнено" : isSkip ? "пропущено" : "не отмечено")}</div>`;
+    return `<div class="list-item today-habit${cls}">
+      <span class="th-mark">${mark}</span>
+      <div class="grow"><div class="title">${esc(h.icon)} ${esc(h.title)}</div>${meta}</div>
+      <button class="icon" data-habit="${h.id}" data-done="${isDone ? 1 : 0}">${isDone ? "↩️" : "✔️"}</button>
     </div>`;
   }).join("") : '<div class="muted">Привычек на сегодня нет</div>');
 
@@ -572,17 +609,46 @@ async function renderHabits() {
     <div class="list-item habit-row${h.id === state.selectedHabitId ? " selected" : ""}" data-select="${h.id}">
       <div class="grow"><div class="title">${esc(h.icon)} ${esc(h.title)}</div>
       <div class="sub">${habitSubtitle(h)}</div></div>
-      ${h.habit_type === "counter" ? `<button class="icon" data-step="${h.id}" title="Шаг">➕</button>` : ""}
+      ${h.habit_type === "counter" ? `<button class="icon" data-step="${h.id}" title="Добавить шаг">➕</button>` : ""}
+      <button class="icon" data-edit="${h.id}" title="Изменить">✏️</button>
       <button class="icon" data-log="${h.id}" title="Отметить">✔️</button>
     </div>`).join("") : '<div class="muted">Привычек пока нет</div>';
   renderCalendar(calendar, heat);
   renderRoutines(routines);
 
+  // Тап по строке — переключить привычку в календаре (без шторки).
   $$("#habits-list .habit-row").forEach((row) => row.addEventListener("click", (e) => {
     if (e.target.closest("button")) return;
-    const h = state.habits.find((x) => x.id === Number(row.dataset.select));
-    if (h) openHabitActionsSheet(h);
+    if (row.dataset.longpress === "1") { row.dataset.longpress = ""; return; }
+    const id = Number(row.dataset.select);
+    if (id === state.selectedHabitId) { renderHabits(); return; }
+    state.selectedHabitId = id;
+    haptic("light"); renderHabits();
   }));
+  // Кнопка «✏️» — редактирование привычки.
+  $$("#habits-list [data-edit]").forEach((b) => b.addEventListener("click", () => {
+    const h = state.habits.find((x) => x.id === Number(b.dataset.edit));
+    if (h) openHabitSheet(h);
+  }));
+  // Долгий тап по строке — расширенные действия (заморозка, пропуск, срыв, удалить).
+  $$("#habits-list .habit-row").forEach((row) => {
+    let timer = null;
+    const start = () => {
+      timer = setTimeout(() => {
+        timer = null;
+        row.dataset.longpress = "1";
+        const h = state.habits.find((x) => x.id === Number(row.dataset.select));
+        if (h) { haptic("medium"); openHabitActionsSheet(h); }
+      }, 500);
+    };
+    const cancel = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    row.addEventListener("touchstart", start, { passive: true });
+    row.addEventListener("touchend", cancel);
+    row.addEventListener("touchmove", cancel, { passive: true });
+    row.addEventListener("mousedown", start);
+    row.addEventListener("mouseup", cancel);
+    row.addEventListener("mouseleave", cancel);
+  });
   $$("#habits-list [data-log]").forEach((b) => b.addEventListener("click", async () => {
     await api(`/api/habits/${b.dataset.log}/log`, { method: "POST", body: JSON.stringify({ status: "done" }) });
     haptic("medium"); toast("Отмечено"); renderHabits();
@@ -776,7 +842,7 @@ function openHabitSheet(habit = null) {
   const WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
   let chosenIcon = h.icon || "✅";
   let selectedWd = (Array.isArray(h.schedule_value) ? h.schedule_value : [0, 1, 2, 3, 4, 5, 6]).slice();
-  const remind = Array.isArray(h.remind_times) ? h.remind_times.join(", ") : "";
+  let remindTimes = Array.isArray(h.remind_times) ? h.remind_times.slice() : [];
   $("#sheet-title").textContent = isEdit ? "Изменить привычку" : "Новая привычка";
   $("#sheet-content").innerHTML = `
     <form id="habit-form" class="col">
@@ -817,9 +883,12 @@ function openHabitSheet(habit = null) {
       <label id="hb-weekly" class="hidden">Сколько раз в неделю
         <input id="hb-weekly-val" type="number" min="1" max="7" value="${typeof h.schedule_value === "number" ? h.schedule_value : 3}">
       </label>
-      <label>Напоминания (через запятую, ЧЧ:ММ)
-        <input id="hb-remind" type="text" value="${esc(remind)}" placeholder="08:00, 21:00">
-      </label>
+      <div class="field-label">Напоминания</div>
+      <div id="hb-remind-chips" class="chips"></div>
+      <div class="row">
+        <input id="hb-remind-input" type="time" value="08:00">
+        <button type="button" id="hb-remind-add" class="ghost">➕ Добавить</button>
+      </div>
       <button type="submit" class="primary">${isEdit ? "Сохранить" : "Создать привычку"}</button>
     </form>`;
   $("#sheet").classList.remove("hidden");
@@ -847,6 +916,27 @@ function openHabitSheet(habit = null) {
     b.classList.toggle("active");
   }));
 
+  // Напоминания: выбор времени через time-picker + чипсы (вместо строки через запятую).
+  const renderRemind = () => {
+    const box = $("#hb-remind-chips");
+    box.innerHTML = remindTimes.length
+      ? remindTimes.map((t) => `<button type="button" class="chip" data-remdel="${t}">🕒 ${t} ✕</button>`).join("")
+      : '<span class="muted">Напоминаний нет</span>';
+    $$("#hb-remind-chips [data-remdel]").forEach((b) => b.addEventListener("click", () => {
+      remindTimes = remindTimes.filter((x) => x !== b.dataset.remdel);
+      renderRemind();
+    }));
+  };
+  const addRemind = () => {
+    const val = ($("#hb-remind-input").value || "").trim();
+    if (!/^\d{1,2}:\d{2}$/.test(val)) return;
+    const norm = val.padStart(5, "0");
+    if (!remindTimes.includes(norm)) { remindTimes.push(norm); remindTimes.sort(); renderRemind(); }
+  };
+  renderRemind();
+  $("#hb-remind-add").addEventListener("click", addRemind);
+  $("#hb-remind-input").addEventListener("change", addRemind);
+
   $("#habit-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const payload = { title: $("#hb-title").value, icon: chosenIcon, habit_type: typeSel.value };
@@ -858,8 +948,12 @@ function openHabitSheet(habit = null) {
     payload.schedule_value = schedSel.value === "daily"
       ? (selectedWd.length ? selectedWd : [0, 1, 2, 3, 4, 5, 6])
       : (parseInt($("#hb-weekly-val").value, 10) || 1);
-    payload.remind_times = $("#hb-remind").value
-      .split(",").map((s) => s.trim()).filter((s) => /^\d{1,2}:\d{2}$/.test(s)).map((s) => s.padStart(5, "0"));
+    const pendingRemind = ($("#hb-remind-input")?.value || "").trim();
+    if (/^\d{1,2}:\d{2}$/.test(pendingRemind)) {
+      const norm = pendingRemind.padStart(5, "0");
+      if (!remindTimes.includes(norm)) remindTimes.push(norm);
+    }
+    payload.remind_times = remindTimes.slice().sort();
     if (isEdit) {
       await api(`/api/habits/${habit.id}`, { method: "PATCH", body: JSON.stringify(payload) });
     } else {
@@ -1520,7 +1614,8 @@ function maybeOnboard() {
     <div class="col">
       <div class="onb"><b>🏠 Сегодня</b> — дневной лимит и привычки на сегодня.</div>
       <div class="onb"><b>💰 Финансы</b> — траты, категории и лимиты, шаблоны, экспорт в Excel.</div>
-      <div class="onb"><b>✅ Привычки</b> — тап по привычке открывает действия: отметка, заморозка, срыв, изменить, удалить.</div>
+      <div class="onb"><b>✅ Привычки</b> — тап по привычке переключает календарь, «✏️» — редактирование, долгий тап — действия.</div>
+      <div class="onb"><b>🍽 Питание</b> — дневник КБЖУ, вода и вес: следите за нормой и прогрессом.</div>
       <div class="onb"><b>⚙️ Настройки</b> — бюджет, таймзона, время брифингов.</div>
       <div class="muted">Быстрый ввод трат — прямо в чат бота: <code>350 кофе</code>.</div>
       <button id="onb-ok" class="primary">Понятно</button>

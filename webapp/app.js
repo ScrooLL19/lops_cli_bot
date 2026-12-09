@@ -1,7 +1,7 @@
 /* LOPS — фронтенд Mini App (Vanilla JS, SVG-графики, UX-фишки) */
 
 let tg = window.Telegram?.WebApp || null;
-const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null, templates: [] };
+const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null, templates: [], routines: [], txLimit: 50 };
 
 // telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и подключается
 // синхронно в index.html — это убирает зависимость от доступности telegram.org.
@@ -271,7 +271,7 @@ async function renderFinance() {
     api(`/api/analytics/month?month=${month}`),
     api(`/api/analytics/forecast?month=${month}`),
     api("/api/analytics/trend?months=6"),
-    api(`/api/transactions?month=${month}&limit=50`),
+    api(`/api/transactions?month=${month}&limit=${state.txLimit}`),
     api("/api/templates"),
   ]);
 
@@ -289,6 +289,8 @@ async function renderFinance() {
       <button class="icon" data-repeat="${t.id}">🔁</button>
       <button class="icon danger" data-del="${t.id}">🗑</button>
     </div>`).join("") : '<div class="muted">Операций пока нет</div>';
+
+  $("#tx-more-btn").classList.toggle("hidden", txs.length < state.txLimit);
 
   $$("#transactions [data-del]").forEach((b) => b.addEventListener("click", async () => {
     await api(`/api/transactions/${b.dataset.del}`, { method: "DELETE" });
@@ -502,12 +504,17 @@ function habitSubtitle(h) {
   if (h.habit_type === "counter") parts.push(`цель ${h.target_value}${h.unit ? " " + h.unit : ""}`);
   else if (h.habit_type === "avoid") parts.push("негативная");
   else parts.push("да / нет");
+  if (h.schedule_type === "weekly_target") parts.push(`${h.schedule_value}×/нед`);
   if (h.streak) parts.push(`🔥${h.streak}`);
   return parts.join(" · ");
 }
 
 async function renderHabits() {
-  const [habits, calendar] = await Promise.all([api("/api/habits"), api("/api/habits/calendar")]);
+  const [habits, calendar, routines] = await Promise.all([
+    api("/api/habits"),
+    api("/api/habits/calendar"),
+    api("/api/routines"),
+  ]);
   state.habits = habits;
   if (!habits.some((h) => h.id === state.selectedHabitId)) {
     state.selectedHabitId = habits.length ? habits[0].id : null;
@@ -518,15 +525,14 @@ async function renderHabits() {
       <div class="sub">${habitSubtitle(h)}</div></div>
       ${h.habit_type === "counter" ? `<button class="icon" data-step="${h.id}" title="Шаг">➕</button>` : ""}
       <button class="icon" data-log="${h.id}" title="Отметить">✔️</button>
-      <button class="icon" data-edit="${h.id}" title="Изменить">✏️</button>
-      <button class="icon danger" data-del="${h.id}" title="Удалить">🗑</button>
     </div>`).join("") : '<div class="muted">Привычек пока нет</div>';
   renderCalendar(calendar);
+  renderRoutines(routines);
 
   $$("#habits-list .habit-row").forEach((row) => row.addEventListener("click", (e) => {
     if (e.target.closest("button")) return;
-    state.selectedHabitId = Number(row.dataset.select);
-    renderHabits();
+    const h = state.habits.find((x) => x.id === Number(row.dataset.select));
+    if (h) openHabitActionsSheet(h);
   }));
   $$("#habits-list [data-log]").forEach((b) => b.addEventListener("click", async () => {
     await api(`/api/habits/${b.dataset.log}/log`, { method: "POST", body: JSON.stringify({ status: "done" }) });
@@ -535,19 +541,6 @@ async function renderHabits() {
   $$("#habits-list [data-step]").forEach((b) => b.addEventListener("click", async () => {
     await api(`/api/habits/${b.dataset.step}/step`, { method: "POST", body: JSON.stringify({}) });
     haptic("light"); toast("Шаг добавлен"); renderHabits();
-  }));
-  $$("#habits-list [data-edit]").forEach((b) => b.addEventListener("click", () => {
-    const h = state.habits.find((x) => x.id === Number(b.dataset.edit));
-    if (h) openHabitSheet(h);
-  }));
-  $$("#habits-list [data-del]").forEach((b) => b.addEventListener("click", () => {
-    const h = state.habits.find((x) => x.id === Number(b.dataset.del));
-    if (!h) return;
-    confirmDialog(`Удалить привычку «${h.title}»?`, async () => {
-      await api(`/api/habits/${h.id}`, { method: "DELETE" });
-      if (state.selectedHabitId === h.id) state.selectedHabitId = null;
-      haptic("medium"); toast("Привычка удалена"); renderHabits();
-    });
   }));
 }
 
@@ -568,11 +561,123 @@ async function renderSettings() {
 
 /* --------------------------- Обработчики --------------------------- */
 
+function openHabitActionsSheet(h) {
+  $("#sheet-title").textContent = `${h.icon} ${h.title}`;
+  const isAvoid = h.habit_type === "avoid";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      <button class="ghost" data-act="done">✅ Отметить выполнение</button>
+      ${h.habit_type === "counter" ? '<button class="ghost" data-act="step">➕ Добавить шаг</button>' : ""}
+      <button class="ghost" data-act="freeze">❄️ Заморозить сегодня (не рвёт серию)</button>
+      <button class="ghost" data-act="skip">⏭ Пропустить сегодня</button>
+      ${isAvoid ? '<button class="ghost danger" data-act="relapse">🔴 Отметить срыв</button>' : ""}
+      <button class="ghost" data-act="select">📅 Показать в календаре</button>
+      <button class="ghost" data-act="edit">✏️ Изменить</button>
+      <button class="ghost danger" data-act="delete">🗑 Удалить</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $$("#sheet-content [data-act]").forEach((b) => b.addEventListener("click", async () => {
+    const act = b.dataset.act;
+    if (act === "edit") { $("#sheet").classList.add("hidden"); openHabitSheet(h); return; }
+    if (act === "select") {
+      state.selectedHabitId = h.id;
+      $("#sheet").classList.add("hidden"); haptic("light"); renderHabits(); return;
+    }
+    if (act === "delete") {
+      confirmDialog(`Удалить привычку «${h.title}»?`, async () => {
+        await api(`/api/habits/${h.id}`, { method: "DELETE" });
+        if (state.selectedHabitId === h.id) state.selectedHabitId = null;
+        $("#sheet").classList.add("hidden");
+        haptic("medium"); toast("Привычка удалена"); renderHabits();
+      });
+      return;
+    }
+    if (act === "step") {
+      await api(`/api/habits/${h.id}/step`, { method: "POST", body: JSON.stringify({}) });
+    } else {
+      const status = { done: "done", freeze: "frozen", skip: "skipped", relapse: "relapse" }[act];
+      await api(`/api/habits/${h.id}/log`, { method: "POST", body: JSON.stringify({ status }) });
+    }
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast("Готово");
+    renderHabits();
+  }));
+}
+
+function renderRoutines(routines) {
+  state.routines = routines;
+  $("#routines").innerHTML = routines.length ? routines.map((r) => `
+    <div class="list-item">
+      <div class="grow"><div class="title">${esc(r.title)}</div>
+      <div class="sub">${(r.items || []).map((i) => esc(i.icon)).join(" ")} · ${(r.items || []).length} привычек</div></div>
+      <button class="icon" data-run="${r.id}" title="Отметить всё">✅</button>
+    </div>`).join("") : '<div class="muted">Рутин пока нет. Рутина — это набор привычек, отмечаемых вместе.</div>';
+  $$("#routines [data-run]").forEach((b) => b.addEventListener("click", async () => {
+    const r = state.routines.find((x) => x.id === Number(b.dataset.run));
+    if (!r) return;
+    for (const item of r.items || []) {
+      await api(`/api/habits/${item.habit_id}/log`, { method: "POST", body: JSON.stringify({ status: "done" }) });
+    }
+    haptic("medium"); toast("Рутина отмечена"); renderHabits();
+  }));
+}
+
+async function openRoutinesManageSheet() {
+  const [routines, habits] = await Promise.all([api("/api/routines"), api("/api/habits")]);
+  state.habits = habits;
+  $("#sheet-title").textContent = "Рутины";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      ${routines.length ? routines.map((r) => `
+        <div class="list-item">
+          <div class="grow"><div class="title">${esc(r.title)}</div>
+          <div class="sub">${(r.items || []).map((i) => esc(i.icon)).join(" ")}</div></div>
+          <button class="icon danger" data-rundel="${r.id}">🗑</button>
+        </div>`).join("") : '<div class="muted">Рутин нет</div>'}
+      <button id="routine-add" class="primary">➕ Создать рутину</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $("#routine-add").addEventListener("click", openRoutineSheet);
+  $$("#sheet-content [data-rundel]").forEach((b) => b.addEventListener("click", async () => {
+    await api(`/api/routines/${b.dataset.rundel}`, { method: "DELETE" });
+    haptic("medium"); toast("Удалено"); openRoutinesManageSheet();
+  }));
+}
+
+function openRoutineSheet() {
+  const habits = state.habits;
+  $("#sheet-title").textContent = "Новая рутина";
+  $("#sheet-content").innerHTML = `
+    <form id="routine-form" class="col">
+      <label>Название
+        <input id="routine-title" type="text" placeholder="Напр. Утренняя рутина" required>
+      </label>
+      <div class="field-label">Привычки</div>
+      <div class="col">
+        ${habits.map((h) => `<label class="check-row"><input type="checkbox" value="${h.id}"> ${esc(h.icon)} ${esc(h.title)}</label>`).join("") || '<div class="muted">Сначала добавьте привычки</div>'}
+      </div>
+      <button type="submit" class="primary">Создать</button>
+    </form>`;
+  $("#sheet").classList.remove("hidden");
+  $("#routine-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const ids = $$("#routine-form input[type=checkbox]:checked").map((c) => Number(c.value));
+    if (!ids.length) { toast("Выберите хотя бы одну привычку", true); return; }
+    await api("/api/routines", { method: "POST", body: JSON.stringify({ title: $("#routine-title").value, habit_ids: ids }) });
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast("Рутина создана");
+    renderHabits();
+  });
+}
+
 function openHabitSheet(habit = null) {
   const h = habit || {};
   const isEdit = !!habit;
   const ICONS = ["✅", "💧", "🏃", "📚", "🧘", "😴", "🥗", "🚭", "💪", "🎯", "🎸", "🧹"];
+  const WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
   let chosenIcon = h.icon || "✅";
+  let selectedWd = (Array.isArray(h.schedule_value) ? h.schedule_value : [0, 1, 2, 3, 4, 5, 6]).slice();
+  const remind = Array.isArray(h.remind_times) ? h.remind_times.join(", ") : "";
   $("#sheet-title").textContent = isEdit ? "Изменить привычку" : "Новая привычка";
   $("#sheet-content").innerHTML = `
     <form id="habit-form" class="col">
@@ -598,18 +703,49 @@ function openHabitSheet(habit = null) {
           <input id="hb-unit" type="text" value="${esc(h.unit || "")}" placeholder="напр. раз, мл, стр">
         </label>
       </div>
+      <label>Расписание
+        <select id="hb-schedule">
+          <option value="daily">По дням недели</option>
+          <option value="weekly_target">N раз в неделю</option>
+        </select>
+      </label>
+      <div id="hb-daily" class="col">
+        <div class="field-label">Дни недели</div>
+        <div class="weekday-picker">
+          ${WD.map((d, i) => `<button type="button" class="wd-opt${selectedWd.includes(i) ? " active" : ""}" data-wd="${i}">${d}</button>`).join("")}
+        </div>
+      </div>
+      <label id="hb-weekly" class="hidden">Сколько раз в неделю
+        <input id="hb-weekly-val" type="number" min="1" max="7" value="${typeof h.schedule_value === "number" ? h.schedule_value : 3}">
+      </label>
+      <label>Напоминания (через запятую, ЧЧ:ММ)
+        <input id="hb-remind" type="text" value="${esc(remind)}" placeholder="08:00, 21:00">
+      </label>
       <button type="submit" class="primary">${isEdit ? "Сохранить" : "Создать привычку"}</button>
     </form>`;
   $("#sheet").classList.remove("hidden");
 
   const typeSel = $("#hb-type");
   typeSel.value = h.habit_type || "boolean";
-  const syncFields = () => $("#hb-counter").classList.toggle("hidden", typeSel.value !== "counter");
-  syncFields();
-  typeSel.addEventListener("change", syncFields);
+  const schedSel = $("#hb-schedule");
+  schedSel.value = h.schedule_type || "daily";
+  const syncType = () => $("#hb-counter").classList.toggle("hidden", typeSel.value !== "counter");
+  const syncSched = () => {
+    $("#hb-daily").classList.toggle("hidden", schedSel.value !== "daily");
+    $("#hb-weekly").classList.toggle("hidden", schedSel.value !== "weekly_target");
+  };
+  syncType(); syncSched();
+  typeSel.addEventListener("change", syncType);
+  schedSel.addEventListener("change", syncSched);
   $$("#habit-form .icon-opt").forEach((b) => b.addEventListener("click", () => {
     chosenIcon = b.dataset.icon;
     $$("#habit-form .icon-opt").forEach((x) => x.classList.toggle("active", x === b));
+  }));
+  $$("#habit-form .wd-opt").forEach((b) => b.addEventListener("click", () => {
+    const wd = Number(b.dataset.wd);
+    if (selectedWd.includes(wd)) selectedWd = selectedWd.filter((x) => x !== wd);
+    else selectedWd = [...selectedWd, wd].sort((a, c) => a - c);
+    b.classList.toggle("active");
   }));
 
   $("#habit-form").addEventListener("submit", async (e) => {
@@ -619,6 +755,12 @@ function openHabitSheet(habit = null) {
       payload.target_value = parseInt($("#hb-target").value, 10) || 1;
       payload.unit = $("#hb-unit").value;
     }
+    payload.schedule_type = schedSel.value;
+    payload.schedule_value = schedSel.value === "daily"
+      ? (selectedWd.length ? selectedWd : [0, 1, 2, 3, 4, 5, 6])
+      : (parseInt($("#hb-weekly-val").value, 10) || 1);
+    payload.remind_times = $("#hb-remind").value
+      .split(",").map((s) => s.trim()).filter((s) => /^\d{1,2}:\d{2}$/.test(s)).map((s) => s.padStart(5, "0"));
     if (isEdit) {
       await api(`/api/habits/${habit.id}`, { method: "PATCH", body: JSON.stringify(payload) });
     } else {
@@ -697,6 +839,8 @@ function setupHandlers() {
   $("#manage-recurring-btn").addEventListener("click", openRecurringManageSheet);
   $("#manage-categories-btn").addEventListener("click", openCategoriesSheet);
   $("#manage-templates-btn").addEventListener("click", openTemplatesManageSheet);
+  $("#manage-routines-btn").addEventListener("click", openRoutinesManageSheet);
+  $("#tx-more-btn").addEventListener("click", () => { state.txLimit += 50; renderFinance(); });
 
   $("#quick-add").addEventListener("submit", async (e) => {
     e.preventDefault();

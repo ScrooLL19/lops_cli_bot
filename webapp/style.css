@@ -284,3 +284,17 @@ button.danger { color: var(--danger); }
   color: var(--text);
 }
 .chip:active { border-color: var(--accent); }
+
+/* Привычки: расписание и рутины */
+.weekday-picker { display: flex; flex-wrap: wrap; gap: 6px; }
+.wd-opt {
+  min-width: 40px;
+  padding: 6px 8px;
+  font-size: 13px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+}
+.wd-opt.active { border-color: var(--accent); background: rgba(47, 129, 247, .15); color: var(--text); }
+.check-row { flex-direction: row !important; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }

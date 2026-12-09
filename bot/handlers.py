@@ -9,7 +9,7 @@ from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, Message
 
-from core import access
+from core import access, runtime
 from core.config import get_settings
 from core.database import get_db
 from core.logging import get_logger
@@ -69,11 +69,13 @@ async def cmd_start(message: Message) -> None:
         await message.answer("⛔ Доступ ограничен.")
         return
     await _ensure_user(message)
+    # Актуальный адрес Mini App: из .env или динамический (cloudflared Quick Tunnel).
+    webapp_url = runtime.get_webapp_url(settings.webapp_url)
     await message.answer(
         HELP_TEXT,
-        reply_markup=keyboards.dashboard_reply_keyboard(settings.webapp_url),
+        reply_markup=keyboards.dashboard_reply_keyboard(webapp_url),
     )
-    menu = keyboards.main_menu(settings.webapp_url)
+    menu = keyboards.main_menu(webapp_url)
     if menu:
         await message.answer("Открыть дашборд:", reply_markup=menu)
 

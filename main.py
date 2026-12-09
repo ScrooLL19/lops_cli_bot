@@ -29,6 +29,7 @@ from core.config import BASE_DIR, get_settings
 from core.database import init_database
 from core.logging import get_logger, setup_logging
 from core.scheduler import start_scheduler
+from core.tunnel import QuickTunnel
 
 settings = get_settings()
 logger = get_logger(__name__)
@@ -63,6 +64,21 @@ def create_app() -> FastAPI:
     return app
 
 
+async def _configure_webapp(bot: Bot, url: str) -> None:
+    """Установить кнопку меню Mini App (если задан https-адрес)."""
+    if not url or not url.startswith("https://"):
+        return
+    try:
+        from aiogram.types import MenuButtonWebApp, WebAppInfo
+
+        await bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(text="📊 Дашборд", web_app=WebAppInfo(url=url))
+        )
+        logger.info("Кнопка меню установлена: %s", url)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось установить кнопку меню: %s", exc)
+
+
 async def main() -> None:
     setup_logging(settings.log_level)
 
@@ -89,18 +105,20 @@ async def main() -> None:
 
     # Кнопка меню (слева от поля ввода) открывает Mini App.
     # Telegram не поддерживает картинку-иконку у кнопки меню — используем эмодзи в тексте.
-    if settings.webapp_url.startswith("https://"):
-        try:
-            from aiogram.types import MenuButtonWebApp, WebAppInfo
+    runtime.set_webapp_url(settings.webapp_url)
+    await _configure_webapp(bot, settings.webapp_url)
 
-            await bot.set_chat_menu_button(
-                menu_button=MenuButtonWebApp(
-                    text="📊 Дашборд", web_app=WebAppInfo(url=settings.webapp_url)
-                )
-            )
-            logger.info("Кнопка меню установлена: %s", settings.webapp_url)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Не удалось установить кнопку меню: %s", exc)
+    # cloudflared Quick Tunnel: публичный HTTPS-адрес без аккаунта Cloudflare.
+    # URL меняется при каждом запуске, поэтому кнопку меню обновляем на лету.
+    tunnel: QuickTunnel | None = None
+    if settings.quick_tunnel_enabled:
+
+        async def _on_tunnel_url(url: str) -> None:
+            runtime.set_webapp_url(url)
+            await _configure_webapp(bot, url)
+
+        tunnel = QuickTunnel(settings)
+        await tunnel.start(_on_tunnel_url)
 
     scheduler = start_scheduler(bot)
 
@@ -116,10 +134,11 @@ async def main() -> None:
     server = uvicorn.Server(config)
 
     logger.info(
-        "LOPS запущен: web=%s:%s, webapp_url=%s",
+        "LOPS запущен: web=%s:%s, webapp_url=%s, quick_tunnel=%s",
         settings.web_host,
         settings.web_port,
-        settings.webapp_url or "(не задан)",
+        runtime.get_webapp_url(settings.webapp_url) or "(не задан)",
+        settings.quick_tunnel_enabled,
     )
 
     # Веб-сервер и polling работают параллельно в одном цикле событий.
@@ -129,6 +148,8 @@ async def main() -> None:
             dispatcher.start_polling(bot),
         )
     finally:
+        if tunnel is not None:
+            await tunnel.stop()
         scheduler.shutdown(wait=False)
         await bot.session.close()
         logger.info("LOPS остановлен")

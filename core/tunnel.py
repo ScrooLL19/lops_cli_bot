@@ -1,0 +1,147 @@
+"""cloudflared Quick Tunnel: публичный HTTPS-адрес Mini App без аккаунта Cloudflare.
+
+`cloudflared tunnel --url http://127.0.0.1:<port>` печатает в stdout случайный
+адрес вида ``https://<random>.trycloudflare.com``. Мы скачиваем бинарь (если его
+нет), запускаем туннель, вылавливаем URL и отдаём его наружу через колбэк, чтобы
+main.py обновил кнопку меню бота.
+
+Особенности:
+- аккаунт/логин Cloudflare не нужен;
+- URL меняется при каждом запуске — кнопка меню переустанавливается на лету;
+- используется ``--protocol http2`` (устойчивее для мобильных WebView, чем QUIC).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import platform
+import re
+import stat
+from pathlib import Path
+from typing import Awaitable, Callable
+
+import httpx
+
+from core.config import Settings
+from core.logging import get_logger
+
+logger = get_logger(__name__)
+
+# Случайный адрес быстрого туннеля Cloudflare.
+TUNNEL_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+
+_RELEASE_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/{name}"
+
+
+def extract_tunnel_url(text: str) -> str | None:
+    """Достать адрес trycloudflare.com из строки вывода cloudflared."""
+    match = TUNNEL_URL_RE.search(text or "")
+    return match.group(0) if match else None
+
+
+def binary_asset_name() -> str:
+    """Имя релизного артефакта cloudflared под текущую ОС/архитектуру."""
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    if system == "windows":
+        arch = "amd64" if machine in ("amd64", "x86_64") else "386"
+        return f"cloudflared-windows-{arch}.exe"
+    arch = (
+        "arm64"
+        if machine in ("aarch64", "arm64")
+        else "amd64"
+        if machine in ("x86_64", "amd64")
+        else "arm"
+    )
+    return f"cloudflared-linux-{arch}"
+
+
+async def ensure_cloudflared(settings: Settings) -> Path | None:
+    """Вернуть путь к бинарю cloudflared, скачав его при необходимости."""
+    path = settings.cloudflared_bin
+    if path.is_file():
+        return path
+
+    url = _RELEASE_URL.format(name=binary_asset_name())
+    logger.info("cloudflared не найден — скачиваю: %s", url)
+    try:
+        async with httpx.AsyncClient(follow_redirects=True, timeout=120) as client:
+            response = await client.get(url)
+            response.raise_for_status()
+            path.write_bytes(response.content)
+        path.chmod(path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+        logger.info("cloudflared установлен: %s", path)
+        return path
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось скачать cloudflared: %s", exc)
+        return None
+
+
+class QuickTunnel:
+    """Жизненный цикл процесса cloudflared Quick Tunnel."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.url: str = ""
+        self._proc: asyncio.subprocess.Process | None = None
+        self._task: asyncio.Task | None = None
+
+    async def start(self, on_url: Callable[[str], Awaitable[None]]) -> None:
+        """Запустить туннель в фоне (не блокирует запуск приложения)."""
+        binary = await ensure_cloudflared(self.settings)
+        if binary is None:
+            logger.warning("Quick Tunnel пропущен: cloudflared недоступен")
+            return
+        self._task = asyncio.create_task(self._run(binary, on_url))
+
+    async def _run(
+        self, binary: Path, on_url: Callable[[str], Awaitable[None]]
+    ) -> None:
+        cmd = [
+            str(binary),
+            "tunnel",
+            "--url",
+            f"http://127.0.0.1:{self.settings.web_port}",
+            "--protocol",
+            self.settings.quick_tunnel_protocol,
+            "--no-autoupdate",
+        ]
+        logger.info("Запуск cloudflared Quick Tunnel: %s", " ".join(cmd))
+        try:
+            self._proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Не удалось запустить cloudflared: %s", exc)
+            return
+
+        assert self._proc.stdout is not None
+        async for raw_line in self._proc.stdout:
+            line = raw_line.decode("utf-8", errors="ignore")
+            url = extract_tunnel_url(line)
+            if url and url != self.url:
+                self.url = url
+                logger.info("Mini App Quick Tunnel URL: %s", url)
+                try:
+                    await on_url(url)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Ошибка обработки URL туннеля: %s", exc)
+
+        await self._proc.wait()
+        logger.info("cloudflared Quick Tunnel завершился (код %s)", self._proc.returncode)
+
+    async def stop(self) -> None:
+        """Остановить туннель и фоновую задачу."""
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+        proc, self._proc = self._proc, None
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.terminate()
+                await asyncio.wait_for(proc.wait(), timeout=5)
+            except (ProcessLookupError, asyncio.TimeoutError):
+                pass
+            except Exception:  # noqa: BLE001
+                logger.debug("Не удалось аккуратно остановить cloudflared", exc_info=True)

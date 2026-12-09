@@ -98,6 +98,24 @@ tailscale funnel 8080
 ```
 Даёт постоянный `https://<host>.<tailnet>.ts.net` и работает как сервис.
 
+### Вариант D — без аккаунта и без своего домена: cloudflared Quick Tunnel
+
+Встроенный режим LOPS: адрес `https://<random>.trycloudflare.com` выдаётся
+автоматически, аккаунт Cloudflare не нужен. В `.env`:
+
+```ini
+QUICK_TUNNEL_ENABLED=true
+# QUICK_TUNNEL_PROTOCOL=http2
+```
+
+Бинарь `cloudflared` скачивается автоматически при старте (путь — `CLOUDFLARED_PATH`,
+по умолчанию `/opt/lops_cli_bot/cloudflared`). Адрес меняется при каждом
+перезапуске сервиса, поэтому кнопка меню бота обновляется на лету. `WEBAPP_URL`
+при этом не нужен (можно оставить пустым).
+
+> Этот режим проверено работает в Telegram на Android (в отличие от Tailscale
+> Funnel, см. §7). Если раньше использовался Funnel — снимите его: `tailscale funnel reset`.
+
 ## 5. Обновление по кнопке
 
 - В `.env`: `SELF_UPDATE_ENABLED=true`, `GIT_REPO_URL=https://github.com/ScrooLL19/lops_cli_bot`, `GIT_BRANCH=main`, `APP_DIR=/opt/lops_cli_bot`.
@@ -136,8 +154,10 @@ tailscale#6972). ПК, скорее всего, открывает `.ts.net` **�
 MagicDNS) и поэтому работает, а телефон — через публичный Funnel-ingress и падает.
 
 **Решение:**
-- **Рекомендуется перейти на cloudflared** (как у рабочего бота) — публикация
-  через него у вас на телефоне уже проверена. См. раздел 4 «Вариант A».
+- **Рекомендуется перейти на cloudflared Quick Tunnel** — встроенный режим LOPS
+  (`QUICK_TUNNEL_ENABLED=true`), аккаунт не нужен, URL `trycloudflare.com`
+  выдаётся автоматически. См. раздел 4 «Вариант D». Перед этим снимите Funnel:
+  `tailscale funnel reset`.
 - Либо установить **Tailscale на телефон** и открывать через tailnet.
 - Либо поднять прямой HTTPS (Caddy/nginx + Let's Encrypt) при наличии публичного IP.
 

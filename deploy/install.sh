@@ -127,18 +127,25 @@ else
 fi
 
 # ------------------- DNS: резолвинг *.trycloudflare.com -------------------
-# Локальный резолвер Orange Pi иногда не отдаёт A-записи для trycloudflare.com,
-# из-за чего Quick Tunnel не поднимается (github/cloudflare при этом резолвятся).
-# Прописываем публичные DNS через drop-in systemd-resolved (идемпотентно).
+# DHCP часто отдаёт DNS роутера, который не резолвит *.trycloudflare.com, а
+# per-link DNS перекрывает глобальный (в resolvectl видно DNS роутера на wlan0).
+# Поэтому делаем два уровня: (1) глобальный drop-in systemd-resolved и
+# (2) oneshot-сервис, который при загрузке ставит публичные DNS на интерфейс
+# с маршрутом по умолчанию. Идемпотентно.
 if command -v systemctl >/dev/null 2>&1 \
    && systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved\.service'; then
-  DNS_CONF="/etc/systemd/resolved.conf.d/99-lops-dns.conf"
-  if ! grep -qs '1\.1\.1\.1' "$DNS_CONF" 2>/dev/null; then
-    log "Настройка DNS (1.1.1.1/8.8.8.8) для *.trycloudflare.com…"
-    mkdir -p /etc/systemd/resolved.conf.d
-    printf '[Resolve]\nDNS=1.1.1.1 8.8.8.8\nFallbackDNS=9.9.9.9\n' > "$DNS_CONF"
-    systemctl restart systemd-resolved || warn "Не удалось перезапустить systemd-resolved."
-  fi
+  log "Настройка DNS (1.1.1.1/8.8.8.8) для *.trycloudflare.com…"
+  mkdir -p /etc/systemd/resolved.conf.d
+  printf '[Resolve]\nDNS=1.1.1.1 8.8.8.8\nFallbackDNS=1.0.0.1 8.8.4.4\n' \
+    > /etc/systemd/resolved.conf.d/99-lops-dns.conf
+
+  install -m 0755 "${APP_DIR}/deploy/lops-fix-dns.sh" /usr/local/bin/lops-fix-dns.sh
+  install -m 0644 "${APP_DIR}/deploy/lops-dns.service" /etc/systemd/system/lops-dns.service
+
+  systemctl daemon-reload
+  systemctl enable lops-dns.service
+  systemctl restart systemd-resolved || warn "Не удалось перезапустить systemd-resolved."
+  systemctl restart lops-dns.service || warn "Не удалось применить DNS (lops-dns.service)."
 fi
 
 # ------------------- Опционально: туннель Cloudflare -------------------

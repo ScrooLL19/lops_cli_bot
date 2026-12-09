@@ -219,9 +219,13 @@ sudo systemctl restart systemd-resolved
 sudo resolvectl flush-caches
 ```
 
-> `deploy/install.sh` выполняет эти настройки **автоматически** (создаёт drop-in
-> `/etc/systemd/resolved.conf.d/99-lops-dns.conf`), если на устройстве используется
-> systemd-resolved.
+> `deploy/install.sh` выполняет эти настройки **автоматически**, если используется
+> systemd-resolved: создаёт drop-in `/etc/systemd/resolved.conf.d/99-lops-dns.conf`
+> и ставит oneshot-сервис `lops-dns.service` (`deploy/lops-dns.service` +
+> `deploy/lops-fix-dns.sh`). Сервис при загрузке принудительно выставляет
+> `1.1.1.1/8.8.8.8` на интерфейс с маршрутом по умолчанию — это важно, потому что
+> **per-link DNS от DHCP (роутера) перекрывает** глобальный `DNS=` из drop-in.
+> Проверка: `resolvectl status wlan0 | grep 'DNS Servers'`.
 
 > Важно: на открытие Mini App в Telegram влияет DNS **телефона**, а не Pi. Проблема
 > резолвера на Pi сказывается только на самом сервере (prechecks cloudflared,

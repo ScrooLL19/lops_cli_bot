@@ -1,0 +1,12 @@
+[Unit]
+Description=LOPS: public DNS for the default-route interface
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/lops-fix-dns.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

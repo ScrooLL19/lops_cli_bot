@@ -901,7 +901,12 @@ function openRecurringSheet() {
 const MEAL_LABELS = { breakfast: "Завтрак", lunch: "Обед", dinner: "Ужин", snack: "Перекус", other: "Прочее" };
 
 async function renderNutrition() {
-  const data = await api("/api/nutrition");
+  const [data, water, weekly, weight] = await Promise.all([
+    api("/api/nutrition"),
+    api("/api/nutrition/water"),
+    api("/api/nutrition/weekly?days=7"),
+    api("/api/nutrition/weight"),
+  ]);
   const t = data.totals, tg = data.targets, p = data.percent;
   const rows = [
     ["🔥", "Калории", t.calories, tg.calories, p.calories, "ккал"],
@@ -931,12 +936,83 @@ async function renderNutrition() {
     await api(`/api/nutrition/${b.dataset.nutdel}`, { method: "DELETE" });
     haptic("medium"); toast("Удалено"); renderNutrition();
   }));
+
+  renderWater(water);
+  renderWeekly(weekly.days || []);
+  renderWeight(weight.items || []);
 }
 
-function openNutritionAddSheet() {
+function renderWater(w) {
+  const pct = w.percent || 0;
+  const cls = pct >= 100 ? "success" : "";
+  $("#water-summary").innerHTML = `
+    <div class="limit-row"><div class="limit-head"><span>💧 Выпито</span>
+      <span class="mono">${w.total_ml} / ${w.target_ml} мл</span></div>
+      <div class="progress ${cls}"><span style="width:${Math.min(pct, 100)}%"></span></div>
+      <div class="muted">${pct}%</div></div>`;
+}
+
+function renderWeekly(days) {
+  if (!days.length) { $("#nutrition-weekly").innerHTML = '<div class="muted">Нет данных</div>'; return; }
+  const max = Math.max(1, ...days.map((d) => d.calories));
+  const rows = days.map((d) => {
+    const w = Math.round((d.calories / max) * 100);
+    return `
+      <div class="trend-row">
+        <span class="trend-month">${d.date.slice(5)}</span>
+        <div class="trend-track"><div class="trend-fill expense" style="width:${w}%"></div></div>
+        <span class="trend-nums"><span class="amount-expense">${Math.round(d.calories)}</span></span>
+      </div>`;
+  }).join("");
+  $("#nutrition-weekly").innerHTML = `<div class="trend">${rows}</div>`;
+}
+
+function renderWeight(items) {
+  if (!items.length) {
+    $("#weight-summary").innerHTML = '<div class="muted">Нет записей</div>';
+    $("#weight-chart").innerHTML = "";
+    return;
+  }
+  const sorted = [...items].sort((a, b) => a.log_date.localeCompare(b.log_date));
+  const latest = sorted[sorted.length - 1];
+  const first = sorted[0];
+  const delta = Number(latest.weight_kg) - Number(first.weight_kg);
+  const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+  $("#weight-summary").innerHTML = `
+    <div class="stat-grid">
+      <div class="stat"><span class="muted">Текущий</span><b>${Number(latest.weight_kg).toFixed(1)} кг</b></div>
+      <div class="stat"><span class="muted">Изменение</span><b class="${delta < 0 ? "amount-income" : "amount-expense"}">${sign}${Math.abs(delta).toFixed(1)} кг</b></div>
+    </div>`;
+  const pts = sorted.slice(-30);
+  const ws = pts.map((p) => Number(p.weight_kg));
+  const min = Math.min(...ws), max = Math.max(...ws);
+  const span = (max - min) || 1;
+  const W = 300, H = 100, pad = 10;
+  const step = pts.length > 1 ? (W - 2 * pad) / (pts.length - 1) : 0;
+  const coords = pts.map((p, i) => {
+    const x = pad + i * step;
+    const y = H - pad - ((Number(p.weight_kg) - min) / span) * (H - 2 * pad);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  $("#weight-chart").innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" width="100%" height="100" preserveAspectRatio="none">
+      <polyline points="${coords}" fill="none" stroke="#2f81f7" stroke-width="2"></polyline>
+    </svg>
+    <div class="muted" style="display:flex;justify-content:space-between">
+      <span>${esc(first.log_date)}</span><span>${esc(latest.log_date)}</span></div>`;
+}
+
+async function openNutritionAddSheet() {
+  const products = await api("/api/nutrition/products");
+  const options = products.map((p) =>
+    `<option value="${p.id}" data-cal="${p.calories}" data-p="${p.protein}" data-f="${p.fat}" data-c="${p.carbs}">${esc(p.name)}</option>`
+  ).join("");
   $("#sheet-title").textContent = "Добавить еду";
   $("#sheet-content").innerHTML = `
     <form id="nut-form" class="col">
+      <label>Из справочника
+        <select id="nut-product"><option value="">— выбрать —</option>${options}</select>
+      </label>
       <label>Название
         <input id="nut-name" type="text" placeholder="Напр. Овсянка" required>
       </label>
@@ -963,6 +1039,21 @@ function openNutritionAddSheet() {
       <button type="submit" class="primary">Добавить</button>
     </form>`;
   $("#sheet").classList.remove("hidden");
+
+  const applyProduct = () => {
+    const opt = $("#nut-product").selectedOptions[0];
+    if (!opt || !opt.value) return;
+    const weight = parseFloat($("#nut-weight").value) || 0;
+    const factor = weight > 0 ? weight / 100 : 1;
+    $("#nut-name").value = opt.textContent;
+    $("#nut-cal").value = Math.round(parseFloat(opt.dataset.cal) * factor);
+    $("#nut-p").value = (parseFloat(opt.dataset.p) * factor).toFixed(1);
+    $("#nut-f").value = (parseFloat(opt.dataset.f) * factor).toFixed(1);
+    $("#nut-c").value = (parseFloat(opt.dataset.c) * factor).toFixed(1);
+  };
+  $("#nut-product").addEventListener("change", applyProduct);
+  $("#nut-weight").addEventListener("input", applyProduct);
+
   $("#nut-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     await api("/api/nutrition", {
@@ -1011,6 +1102,122 @@ async function openNutritionTargetsSheet() {
     $("#sheet").classList.add("hidden");
     haptic("medium"); toast("Норма сохранена");
     await renderNutrition();
+  });
+}
+
+async function addWater(amount) {
+  await api("/api/nutrition/water", {
+    method: "POST",
+    body: JSON.stringify({ amount_ml: amount }),
+  });
+  haptic("medium"); toast(`+${amount} мл`);
+  await renderNutrition();
+}
+
+async function openWaterTargetSheet() {
+  const t = await api("/api/nutrition/water/target");
+  $("#sheet-title").textContent = "Норма воды";
+  $("#sheet-content").innerHTML = `
+    <form id="water-target-form" class="col">
+      <label>Норма, мл
+        <input id="water-target" type="number" step="50" min="0" value="${t.amount_ml || 2000}">
+      </label>
+      <button type="submit" class="primary">Сохранить</button>
+    </form>`;
+  $("#sheet").classList.remove("hidden");
+  $("#water-target-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/nutrition/water/target", {
+      method: "PATCH",
+      body: JSON.stringify({ amount_ml: parseInt($("#water-target").value, 10) || 0 }),
+    });
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast("Сохранено");
+    await renderNutrition();
+  });
+}
+
+function openWeightSheet() {
+  $("#sheet-title").textContent = "Записать вес";
+  $("#sheet-content").innerHTML = `
+    <form id="weight-form" class="col">
+      <label>Дата
+        <input id="weight-date" type="date" value="${new Date().toISOString().slice(0, 10)}">
+      </label>
+      <label>Вес, кг
+        <input id="weight-kg" type="number" step="0.1" min="1" required>
+      </label>
+      <button type="submit" class="primary">Сохранить</button>
+    </form>`;
+  $("#sheet").classList.remove("hidden");
+  $("#weight-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/nutrition/weight", {
+      method: "POST",
+      body: JSON.stringify({
+        weight_kg: parseFloat($("#weight-kg").value),
+        log_date: $("#weight-date").value || null,
+      }),
+    });
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast("Вес записан");
+    await renderNutrition();
+  });
+}
+
+async function openProductsManageSheet() {
+  const products = await api("/api/nutrition/products");
+  $("#sheet-title").textContent = "Продукты";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      ${products.length ? products.map((p) => `
+        <div class="list-item">
+          <div class="grow"><div class="title">${esc(p.name)}</div>
+          <div class="sub">🔥${Math.round(p.calories)} · Б${Math.round(p.protein)} Ж${Math.round(p.fat)} У${Math.round(p.carbs)} (на 100 г)</div></div>
+          <button class="icon danger" data-proddel="${p.id}">🗑</button>
+        </div>`).join("") : '<div class="muted">Справочник пуст</div>'}
+      <button id="product-add-btn" class="primary">➕ Добавить продукт</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $("#product-add-btn").addEventListener("click", openProductSheet);
+  $$("#sheet-content [data-proddel]").forEach((b) => b.addEventListener("click", async () => {
+    await api(`/api/nutrition/products/${b.dataset.proddel}`, { method: "DELETE" });
+    haptic("medium"); toast("Удалено"); openProductsManageSheet();
+  }));
+}
+
+function openProductSheet() {
+  $("#sheet-title").textContent = "Новый продукт";
+  $("#sheet-content").innerHTML = `
+    <form id="product-form" class="col">
+      <label>Название
+        <input id="prod-name" type="text" placeholder="Напр. Овсянка" required>
+      </label>
+      <div class="row">
+        <label>Ккал / 100 г<input id="prod-cal" type="number" step="1" min="0" value="0"></label>
+        <label>Белки / 100 г<input id="prod-p" type="number" step="0.1" min="0" value="0"></label>
+      </div>
+      <div class="row">
+        <label>Жиры / 100 г<input id="prod-f" type="number" step="0.1" min="0" value="0"></label>
+        <label>Углеводы / 100 г<input id="prod-c" type="number" step="0.1" min="0" value="0"></label>
+      </div>
+      <button type="submit" class="primary">Добавить</button>
+    </form>`;
+  $("#sheet").classList.remove("hidden");
+  $("#product-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/nutrition/products", {
+      method: "POST",
+      body: JSON.stringify({
+        name: $("#prod-name").value,
+        calories: parseFloat($("#prod-cal").value) || 0,
+        protein: parseFloat($("#prod-p").value) || 0,
+        fat: parseFloat($("#prod-f").value) || 0,
+        carbs: parseFloat($("#prod-c").value) || 0,
+      }),
+    });
+    haptic("medium"); toast("Продукт добавлен");
+    openProductsManageSheet();
   });
 }
 
@@ -1115,6 +1322,8 @@ function openDebtSheet() {
 /* --------------------------- Доступ (админ) --------------------------- */
 
 async function openUsersManageSheet() {
+  if (!state.me) { try { state.me = await api("/api/me"); } catch (_) {} }
+  const myId = state.me ? state.me.user_id : null;
   const data = await api("/api/admin/users");
   const users = data.users || [];
   const requests = data.requests || [];
@@ -1130,12 +1339,15 @@ async function openUsersManageSheet() {
           <button class="icon danger" data-reject="${r.user_id}">✖️</button>
         </div>`).join("") : '<div class="muted">Новых заявок нет</div>'}
       <h3>Разрешённые</h3>
-      ${users.length ? users.map((u) => `
+      ${users.length ? users.map((u) => {
+        const isSelf = myId != null && u.user_id === myId;
+        return `
         <div class="list-item">
           <div class="grow"><div class="title">${u.username ? "@" + esc(u.username) : "ID " + u.user_id}</div>
-          <div class="sub">${u.user_id ? "id " + u.user_id : "только по @username"}${u.is_active ? "" : " · отключён"}</div></div>
-          <button class="icon danger" data-remove="${u.id}">🗑</button>
-        </div>`).join("") : '<div class="muted">Пусто — доступ открыт всем</div>'}
+          <div class="sub">${u.user_id ? "id " + u.user_id : "только по @username"}${u.is_active ? "" : " · отключён"}${isSelf ? " · администратор" : ""}</div></div>
+          ${isSelf ? '<span class="muted" title="Администратора нельзя удалить">🔒</span>' : `<button class="icon danger" data-remove="${u.id}">🗑</button>`}
+        </div>`;
+      }).join("") : '<div class="muted">Пусто — доступ открыт всем</div>'}
       <form id="user-add-form" class="col">
         <label>Telegram ID
           <input id="user-add-id" type="number" inputmode="numeric" placeholder="напр. 123456789">
@@ -1186,6 +1398,11 @@ function setupHandlers() {
   $("#manage-routines-btn").addEventListener("click", openRoutinesManageSheet);
   $("#nutrition-add-btn").addEventListener("click", openNutritionAddSheet);
   $("#nutrition-targets-btn").addEventListener("click", openNutritionTargetsSheet);
+  $("#water-add-250").addEventListener("click", () => addWater(250));
+  $("#water-add-500").addEventListener("click", () => addWater(500));
+  $("#water-target-btn").addEventListener("click", openWaterTargetSheet);
+  $("#weight-add-btn").addEventListener("click", openWeightSheet);
+  $("#manage-products-btn").addEventListener("click", openProductsManageSheet);
   $("#manage-debts-btn").addEventListener("click", openDebtsManageSheet);
   $("#manage-users-btn").addEventListener("click", openUsersManageSheet);
   $("#tx-more-btn").addEventListener("click", () => { state.txLimit += 50; renderFinance(); });

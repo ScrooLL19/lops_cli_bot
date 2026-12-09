@@ -98,6 +98,12 @@ async def list_users() -> list[dict]:
     return [dict(row) for row in rows]
 
 
+async def get_user(entry_id: int) -> dict | None:
+    """Вернуть запись whitelist по её id (или None)."""
+    row = await get_db().fetchone("SELECT * FROM allowed_users WHERE id = ?", (entry_id,))
+    return dict(row) if row else None
+
+
 async def add_user(
     user_id: int | None, username: str | None, added_by: int | None = None
 ) -> int:

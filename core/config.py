@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     quick_tunnel_enabled: bool = False
     quick_tunnel_protocol: str = "http2"
     cloudflared_path: str = ""  # пусто = BASE_DIR/cloudflared(.exe)
+    # Именованный туннель (постоянный адрес): токен Cloudflare Tunnel.
+    # Если задан — cloudflared запускается в режиме `tunnel run --token`,
+    # а публичный адрес берётся из WEBAPP_URL (не меняется при рестарте).
+    cloudflared_tunnel_token: str = ""
 
     # --------------------- Common ---------------------
     timezone: str = "Asia/Krasnoyarsk"

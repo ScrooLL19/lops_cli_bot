@@ -10,6 +10,7 @@
 # Переменные окружения (все опциональны):
 #   REPO_URL, APP_DIR, BRANCH, SERVICE, DOMAIN
 #   BOT_TOKEN, ALLOWED_USERS, ADMIN_USER_ID, TIMEZONE, WEBAPP_URL
+#   QUICK_TUNNEL_ENABLED, CLOUDFLARE_TUNNEL_TOKEN
 
 set -euo pipefail
 
@@ -78,6 +79,8 @@ set_env ALLOWED_USERS "${ALLOWED_USERS:-}"
 set_env ADMIN_USER_ID "${ADMIN_USER_ID:-}"
 set_env TIMEZONE "${TIMEZONE:-}"
 set_env WEBAPP_URL "${WEBAPP_URL:-}"
+set_env QUICK_TUNNEL_ENABLED "${QUICK_TUNNEL_ENABLED:-}"
+set_env CLOUDFLARE_TUNNEL_TOKEN "${CLOUDFLARE_TUNNEL_TOKEN:-}"
 
 if [ -z "${BOT_TOKEN:-}" ] && [ -t 0 ]; then
   read -rp "Введите BOT_TOKEN (Enter — пропустить): " ans || true
@@ -121,6 +124,21 @@ if curl -fsS "http://127.0.0.1:8080/health" >/dev/null 2>&1; then
   log "Веб-сервер отвечает: http://127.0.0.1:8080/health"
 else
   warn "Веб-сервер пока не отвечает. Смотрите: journalctl -u ${SERVICE} -n 50 --no-pager"
+fi
+
+# ------------------- DNS: резолвинг *.trycloudflare.com -------------------
+# Локальный резолвер Orange Pi иногда не отдаёт A-записи для trycloudflare.com,
+# из-за чего Quick Tunnel не поднимается (github/cloudflare при этом резолвятся).
+# Прописываем публичные DNS через drop-in systemd-resolved (идемпотентно).
+if command -v systemctl >/dev/null 2>&1 \
+   && systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved\.service'; then
+  DNS_CONF="/etc/systemd/resolved.conf.d/99-lops-dns.conf"
+  if ! grep -qs '1\.1\.1\.1' "$DNS_CONF" 2>/dev/null; then
+    log "Настройка DNS (1.1.1.1/8.8.8.8) для *.trycloudflare.com…"
+    mkdir -p /etc/systemd/resolved.conf.d
+    printf '[Resolve]\nDNS=1.1.1.1 8.8.8.8\nFallbackDNS=9.9.9.9\n' > "$DNS_CONF"
+    systemctl restart systemd-resolved || warn "Не удалось перезапустить systemd-resolved."
+  fi
 fi
 
 # ------------------- Опционально: туннель Cloudflare -------------------

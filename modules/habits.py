@@ -233,7 +233,7 @@ async def increment_habit(
     habit = await get_habit(user_id, habit_id)
     if habit is None:
         raise ValueError("Привычка не найдена")
-    log_date = log_date or local_date_str(user_id)
+    log_date = log_date or await local_date_str(user_id)
     existing = await get_log(habit_id, log_date)
     current = int(existing["value"]) if existing else 0
     increment = step if step is not None else int(habit["step_value"] or 1)

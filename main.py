@@ -30,11 +30,13 @@ from core.config import BASE_DIR, get_settings
 from core.database import init_database
 from core.logging import get_logger, setup_logging
 from core.scheduler import start_scheduler
-from core.tunnel import QuickTunnel
+from core.tunnel import QuickTunnel, wait_until_ready
 
 settings = get_settings()
 logger = get_logger(__name__)
 WEBAPP_DIR = BASE_DIR / "webapp"
+# Держим ссылки на фоновые задачи, чтобы их не собрал GC до завершения.
+_BG_TASKS: set[asyncio.Task] = set()
 
 
 def create_app() -> FastAPI:
@@ -160,10 +162,21 @@ async def main() -> None:
     tunnel: QuickTunnel | None = None
     if settings.quick_tunnel_enabled:
 
-        async def _on_tunnel_url(url: str) -> None:
-            runtime.set_webapp_url(url)
+        async def _publish_webapp(url: str) -> None:
+            # Адрес печатается раньше, чем становится доступен снаружи. Дожидаемся
+            # готовности /health, иначе кнопка меню ведёт на ещё «мёртвый» адрес.
+            if not await wait_until_ready(url):
+                logger.warning("Туннель %s не ответил за отведённое время — публикую как есть", url)
             await _configure_webapp(bot, url)
             await _notify_startup(bot, url)
+
+        async def _on_tunnel_url(url: str) -> None:
+            runtime.set_webapp_url(url)  # сразу, чтобы /start отдавал актуальный адрес
+            # Публикацию (ожидание + кнопка меню) делаем фоном, чтобы не блокировать
+            # чтение stdout cloudflared.
+            task = asyncio.create_task(_publish_webapp(url))
+            _BG_TASKS.add(task)
+            task.add_done_callback(_BG_TASKS.discard)
 
         tunnel = QuickTunnel(settings)
         await tunnel.start(_on_tunnel_url)

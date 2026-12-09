@@ -72,8 +72,14 @@ async def format_morning_briefing(user_id: int) -> str:
     return "\n".join(lines).strip()
 
 
-async def format_evening_checkin(user_id: int) -> tuple[str, list[InlineKeyboardMarkup]]:
-    """Вечерний чек-ин: незакрытые привычки (с кнопками) + итоги трат за день."""
+async def format_evening_checkin(
+    user_id: int,
+) -> tuple[str, list[tuple[str, InlineKeyboardMarkup]]]:
+    """Вечерний чек-ин: незакрытые привычки + итоги трат за день.
+
+    Возвращает ``(текст, [(подпись привычки, клавиатура), ...])``, чтобы каждая
+    группа кнопок была подписана названием привычки (иначе «Отметить:» безлико).
+    """
     user = await _user_row(user_id)
     tz_name = user["timezone"] if user else "Asia/Krasnoyarsk"
     today = local_now(tz_name).date().isoformat()
@@ -96,14 +102,18 @@ async def format_evening_checkin(user_id: int) -> tuple[str, list[InlineKeyboard
     lines.append("")
     lines.append(f"💸 Потрачено за сегодня: <b>{finance.format_money(spent)}</b>")
 
-    keyboards_list: list[InlineKeyboardMarkup] = []
+    actions: list[tuple[str, InlineKeyboardMarkup]] = []
     for item in pending:
-        keyboards_list.append(
-            keyboards.habit_actions(
-                item["id"], today, item["habit_type"] == habits.COUNTER
+        label = f"{item['icon']} <b>{item['title']}</b> — отметить:"
+        actions.append(
+            (
+                label,
+                keyboards.habit_actions(
+                    item["id"], today, item["habit_type"] == habits.COUNTER
+                ),
             )
         )
-    return "\n".join(lines), keyboards_list
+    return "\n".join(lines), actions
 
 
 def format_limit_alert(alert: dict, threshold: int) -> str:

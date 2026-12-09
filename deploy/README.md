@@ -113,6 +113,28 @@ QUICK_TUNNEL_ENABLED=true
 перезапуске сервиса, поэтому кнопка меню бота обновляется на лету. `WEBAPP_URL`
 при этом не нужен (можно оставить пустым).
 
+При старте LOPS **дожидается**, пока публичный адрес ответит на `/health`
+(Cloudflare предупреждает, что туннель «may take some time to be reachable»), и
+только потом ставит кнопку меню и шлёт стартовое сообщение — чтобы кнопка не
+вела на ещё «мёртвый» адрес.
+
+#### Постоянный адрес (именованный туннель)
+
+Quick Tunnel даёт случайный адрес, который меняется при каждом рестарте. Для
+постоянного адреса используйте **именованный туннель** с токеном (аккаунт
+Cloudflare, бесплатный план): панель Zero Trust → Networks → Tunnels → Create.
+В `.env`:
+
+```ini
+QUICK_TUNNEL_ENABLED=true
+WEBAPP_URL=https://lops.example.com
+CLOUDFLARE_TUNNEL_TOKEN=<токен из панели Zero Trust>
+```
+
+Тогда `cloudflared` запускается как `tunnel run --token …`, публичный адрес
+берётся из `WEBAPP_URL` и **не меняется** при перезапусках. Токен также можно
+передать в `deploy/install.sh` (переменная окружения `CLOUDFLARE_TUNNEL_TOKEN`).
+
 > Этот режим проверено работает в Telegram на Android (в отличие от Tailscale
 > Funnel, см. §7). Если раньше использовался Funnel — снимите его: `tailscale funnel reset`.
 
@@ -196,6 +218,10 @@ printf '[Resolve]\nDNS=1.1.1.1 8.8.8.8\nFallbackDNS=1.0.0.1 8.8.4.4\n' \
 sudo systemctl restart systemd-resolved
 sudo resolvectl flush-caches
 ```
+
+> `deploy/install.sh` выполняет эти настройки **автоматически** (создаёт drop-in
+> `/etc/systemd/resolved.conf.d/99-lops-dns.conf`), если на устройстве используется
+> systemd-resolved.
 
 > Важно: на открытие Mini App в Telegram влияет DNS **телефона**, а не Pi. Проблема
 > резолвера на Pi сказывается только на самом сервере (prechecks cloudflared,

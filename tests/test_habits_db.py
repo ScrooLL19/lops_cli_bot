@@ -1,0 +1,86 @@
+"""Интеграционные тесты привычек с временной БД.
+
+Регрессия P0: `increment_habit` без явной даты падал с
+``ProgrammingError: Error binding parameter 2: type 'coroutine' is not supported``
+из-за пропущенного ``await`` у ``local_date_str`` (кнопка «➕ Шаг» в вебапп).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from core import database
+from core.database import Database
+from modules import habits
+
+
+@pytest.fixture
+async def db(tmp_path: Path):
+    """Временная БД вместо синглтона: подменяем core.database._db."""
+    test_db = Database(tmp_path / "lops_test.db")
+    await test_db.connect()
+    await test_db.init()
+    database._db = test_db
+    try:
+        yield test_db
+    finally:
+        await test_db.close()
+        database._db = None
+
+
+async def _make_counter(user_id: int = 1, target: int = 3) -> int:
+    await database.get_db().ensure_user(user_id, "tester", timezone_name="UTC")
+    return await habits.create_habit(
+        user_id,
+        "Вода",
+        icon="💧",
+        habit_type=habits.COUNTER,
+        target_value=target,
+        step_value=1,
+        unit="стакана",
+        schedule_type=habits.DAILY,
+        schedule_value=[0, 1, 2, 3, 4, 5, 6],
+        remind_times=["08:00"],
+    )
+
+
+async def test_increment_habit_without_date_uses_local_date(db) -> None:
+    """Без log_date берётся локальная дата пользователя (а не корутина)."""
+    habit_id = await _make_counter()
+    log = await habits.increment_habit(1, habit_id, step=1)
+    assert log["value"] == 1
+    assert log["log_date"]
+
+
+async def test_increment_habit_accumulates_to_target(db) -> None:
+    habit_id = await _make_counter(target=3)
+    await habits.increment_habit(1, habit_id, step=1, log_date="2024-01-01")
+    await habits.increment_habit(1, habit_id, step=1, log_date="2024-01-01")
+    log = await habits.increment_habit(1, habit_id, step=1, log_date="2024-01-01")
+    assert log["value"] == 3
+    assert log["status"] == habits.STATUS_DONE
+
+
+async def test_increment_habit_uses_default_step_value(db) -> None:
+    await database.get_db().ensure_user(2, "tester", timezone_name="UTC")
+    habit_id = await habits.create_habit(
+        2,
+        "Чтение",
+        icon="📚",
+        habit_type=habits.COUNTER,
+        target_value=30,
+        step_value=5,
+        unit="мин",
+        schedule_type=habits.DAILY,
+        schedule_value=[0, 1, 2, 3, 4, 5, 6],
+    )
+    log = await habits.increment_habit(2, habit_id, log_date="2024-01-01")
+    assert log["value"] == 5
+
+
+async def test_increment_missing_habit_raises(db) -> None:
+    await database.get_db().ensure_user(3, "tester", timezone_name="UTC")
+    with pytest.raises(ValueError):
+        await habits.increment_habit(3, 9999, step=1, log_date="2024-01-01")

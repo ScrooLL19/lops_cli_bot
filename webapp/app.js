@@ -1,7 +1,7 @@
 /* LOPS — фронтенд Mini App (Vanilla JS, SVG-графики, UX-фишки) */
 
 let tg = window.Telegram?.WebApp || null;
-const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null, templates: [], routines: [], txLimit: 50 };
+const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null, calMonth: null, templates: [], routines: [], txLimit: 50 };
 
 // telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и подключается
 // синхронно в index.html — это убирает зависимость от доступности telegram.org.
@@ -40,6 +40,20 @@ function fmtDate(iso) {
     d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
 }
 
+function fmtDayMonth(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
+}
+
+function fmtNum(n, digits = 0) {
+  return (Number(n) || 0).toLocaleString("ru-RU", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
 function esc(s) {
   return String(s ?? "")
     .replace(/&/g, "\u0026amp;")
@@ -62,6 +76,21 @@ function toast(msg, isError = false) {
   toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
 }
 
+// Тост с действием «Отменить» (оптимистичное удаление с восстановлением).
+function toastUndo(msg, onUndo) {
+  const el = $("#toast");
+  el.classList.remove("error");
+  el.innerHTML = `<span>${esc(msg)}</span><button type="button" class="undo">Отменить</button>`;
+  el.classList.remove("hidden");
+  const done = () => { clearTimeout(toastTimer); el.classList.add("hidden"); };
+  el.querySelector(".undo").addEventListener("click", async () => {
+    done();
+    try { await onUndo(); } catch (_) {}
+  });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add("hidden"), 5000);
+}
+
 function confirmDialog(message, onConfirm) {
   // В WebView Telegram нативный confirm() часто недоступен — используем tg.showConfirm.
   if (tg?.showConfirm) {
@@ -69,6 +98,46 @@ function confirmDialog(message, onConfirm) {
   } else if (window.confirm(message)) {
     onConfirm();
   }
+}
+
+// Свайп влево по строке раскрывает кнопки действий (удаление/повтор).
+function attachSwipe(scope) {
+  scope.querySelectorAll(".swipeable").forEach((el) => {
+    if (el.dataset.swipeReady) return;
+    const track = el.querySelector(".swipe-row");
+    const actions = el.querySelector(".swipe-actions");
+    if (!track || !actions) return;
+    el.dataset.swipeReady = "1";
+    const width = () => actions.offsetWidth || 96;
+    let sx = 0, sy = 0, dx = 0, open = false, active = false, horiz = null;
+    const apply = (x) => { track.style.transform = `translateX(${x}px)`; };
+    const close = () => { open = false; apply(0); };
+    el._closeSwipe = close;
+    track.addEventListener("touchstart", (e) => {
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY; dx = 0; active = true; horiz = null;
+    }, { passive: true });
+    track.addEventListener("touchmove", (e) => {
+      if (!active) return;
+      const ax = e.touches[0].clientX - sx;
+      const ay = e.touches[0].clientY - sy;
+      if (horiz === null) {
+        if (Math.abs(ax) < 6 && Math.abs(ay) < 6) return;
+        horiz = Math.abs(ax) > Math.abs(ay);
+      }
+      if (!horiz) return;
+      const base = open ? -width() : 0;
+      dx = Math.max(-width(), Math.min(0, base + ax));
+      apply(dx);
+      if (e.cancelable) e.preventDefault();
+    }, { passive: false });
+    const finish = () => {
+      if (!active) return;
+      active = false;
+      if (horiz) { open = dx < -width() / 2; apply(open ? -width() : 0); }
+    };
+    track.addEventListener("touchend", finish);
+    track.addEventListener("touchcancel", finish);
+  });
 }
 
 function initDataFromHash() {
@@ -212,9 +281,12 @@ function renderForecast(f) {
 
 function renderTrend(points) {
   if (!points || !points.length) { $("#trend").innerHTML = '<div class="muted">Нет данных</div>'; return; }
-  const max = Math.max(1, ...points.map((p) => Math.max(p.expense || 0, p.income || 0)));
+  // Показываем только месяцы, где были операции: пустые «−0,00 / +0,00» создают шум.
+  const meaningful = points.filter((p) => (p.expense || 0) > 0 || (p.income || 0) > 0);
+  if (!meaningful.length) { $("#trend").innerHTML = '<div class="muted">Нет данных за последние месяцы</div>'; return; }
+  const max = Math.max(1, ...meaningful.map((p) => Math.max(p.expense || 0, p.income || 0)));
   const lastMonth = points[points.length - 1].month;
-  const rows = points.map((p) => {
+  const rows = meaningful.map((p) => {
     const m = Number(p.month.slice(5));
     const isLast = p.month === lastMonth;
     const eW = Math.round(((p.expense || 0) / max) * 100);
@@ -232,13 +304,23 @@ function renderTrend(points) {
         </span>
       </div>`;
   }).join("");
-  const totalExp = points.reduce((s, p) => s + (p.expense || 0), 0);
-  const totalInc = points.reduce((s, p) => s + (p.income || 0), 0);
+  const totalExp = meaningful.reduce((s, p) => s + (p.expense || 0), 0);
+  const totalInc = meaningful.reduce((s, p) => s + (p.income || 0), 0);
   $("#trend").innerHTML = `
     <div class="trend">${rows}</div>
-    <div class="trend-total muted">За ${points.length} мес.:
+    <div class="trend-total muted">За ${meaningful.length} мес.:
       <span class="amount-expense">−${fmt(totalExp)}</span> ·
       <span class="amount-income">+${fmt(totalInc)}</span></div>`;
+}
+
+const MONTHS_FULL_RU = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
+const WEEKDAYS_RU = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+
+function shiftMonth(ym, delta) {
+  const base = ym || new Date().toISOString().slice(0, 7);
+  const [y, m] = base.split("-").map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
 function renderCalendar(cal, heat) {
@@ -248,6 +330,7 @@ function renderCalendar(cal, heat) {
   const logs = habit.logs || {};
   const now = new Date();
   const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const isDaily = habit.schedule_type === "daily";
   const sched = Array.isArray(habit.schedule_value) ? habit.schedule_value : [0, 1, 2, 3, 4, 5, 6];
   let cells = "";
@@ -257,12 +340,20 @@ function renderCalendar(cal, heat) {
     let st = logs[key];
     // Для ежедневных привычек прошлые запланированные, но не отмеченные дни — «пропуск».
     if (!st && isDaily && dt < todayMid && sched.includes((dt.getDay() + 6) % 7)) st = "missed";
-    cells += `<div class="cal-cell ${statusClass[st] || ""}">${d}</div>`;
+    const todayCls = key === todayKey ? " today" : "";
+    cells += `<div class="cal-cell ${statusClass[st] || ""}${todayCls}">${d}</div>`;
   }
   const percentLine = heat ? `<div class="hm-line">Выполнено за месяц: <b>${heat.done}/${heat.scheduled}</b> (${heat.percent}%)</div>` : "";
+  const monthLabel = `${MONTHS_FULL_RU[cal.month - 1]} ${cal.year}`;
   $("#calendar").innerHTML = `
     <div class="muted" style="margin-bottom:6px">${esc(habit.icon)} ${esc(habit.title)} — нажмите привычку выше, чтобы переключить</div>
+    <div class="cal-month">
+      <button type="button" class="nav" data-calprev aria-label="Предыдущий месяц">‹</button>
+      <b>${monthLabel}</b>
+      <button type="button" class="nav" data-calnext aria-label="Следующий месяц">›</button>
+    </div>
     ${percentLine}
+    <div class="cal-head">${WEEKDAYS_RU.map((w) => `<span>${w}</span>`).join("")}</div>
     <div class="calendar">${cells}</div>
     <div class="legend cal-legend">
       <span class="item"><span class="dot" style="background:var(--success)"></span>выполнено</span>
@@ -270,6 +361,12 @@ function renderCalendar(cal, heat) {
       <span class="item"><span class="dot" style="background:var(--muted)"></span>пропущено</span>
       <span class="item"><span class="dot" style="background:var(--danger)"></span>пропуск / срыв</span>
     </div>`;
+  const go = (delta) => {
+    state.calMonth = shiftMonth(`${cal.year}-${String(cal.month).padStart(2, "0")}`, delta);
+    haptic("light"); renderHabits();
+  };
+  $("#calendar [data-calprev]")?.addEventListener("click", () => go(-1));
+  $("#calendar [data-calnext]")?.addEventListener("click", () => go(1));
 }
 
 /* --------------------------- Вкладки --------------------------- */
@@ -314,19 +411,21 @@ async function renderToday() {
     const isDone = ["done", "frozen"].includes(log.status);
     const isSkip = log.status === "skipped";
     const isCounter = h.habit_type === "counter";
+    const isAvoid = h.habit_type === "avoid";
     const value = Number(log.value || 0);
     const target = Number(h.target_value || 1);
     const pct = isCounter ? Math.min(100, Math.round((value / target) * 100)) : 0;
-    const mark = isDone ? "✅" : isSkip ? "⏭" : (isCounter && value > 0 ? "◐" : "⬜");
+    const mark = isDone ? "✓" : isSkip ? "–" : (isCounter && value > 0 ? "◐" : "○");
     const cls = isDone ? " is-done" : isSkip ? " is-skip" : "";
+    const streakText = h.streak ? (isAvoid ? `🛡 ${h.streak} дн.` : `🔥 ${h.streak}`) : "";
     const meta = isCounter
-      ? `<div class="sub">${value}/${target}${h.unit ? " " + esc(h.unit) : ""}${h.streak ? ` · 🔥 ${h.streak}` : ""}</div>
+      ? `<div class="sub">${value}/${target}${h.unit ? " " + esc(h.unit) : ""}${streakText ? " · " + streakText : ""}</div>
          <div class="progress ${isDone ? "success" : ""}"><span style="width:${pct}%"></span></div>`
-      : `<div class="sub">${h.streak ? `🔥 ${h.streak}` : (isDone ? "выполнено" : isSkip ? "пропущено" : "не отмечено")}</div>`;
+      : `<div class="sub">${streakText || (isDone ? "выполнено" : isSkip ? "пропущено" : "не отмечено")}</div>`;
     return `<div class="list-item today-habit${cls}">
       <span class="th-mark">${mark}</span>
       <div class="grow"><div class="title">${esc(h.icon)} ${esc(h.title)}</div>${meta}</div>
-      <button class="icon" data-habit="${h.id}" data-done="${isDone ? 1 : 0}">${isDone ? "↩️" : "✔️"}</button>
+      <button class="icon" data-habit="${h.id}" data-done="${isDone ? 1 : 0}" aria-label="${isDone ? "Снять отметку" : "Отметить"}">${isDone ? "↩" : "✓"}</button>
     </div>`;
   }).join("") : '<div class="muted">Привычек на сегодня нет</div>');
 
@@ -364,19 +463,36 @@ async function renderFinance() {
   renderDebts(debts);
 
   $("#transactions").innerHTML = txs.length ? txs.map((t) => `
-    <div class="list-item">
-      <div class="grow"><div class="title">${esc(t.category_icon || "❔")} ${esc(t.category_name || "Без категории")}</div>
-      <div class="sub">${fmtDate(t.created_at)}${t.comment ? " · " + esc(t.comment) : ""}</div></div>
-      <span class="${t.type === "income" ? "amount-income" : "amount-expense"}">${t.type === "income" ? "+" : "-"}${fmt(t.amount)}</span>
-      <button class="icon" data-repeat="${t.id}">🔁</button>
-      <button class="icon danger" data-del="${t.id}">🗑</button>
+    <div class="list-item swipeable">
+      <div class="swipe-actions">
+        <button type="button" class="act-repeat" data-repeat="${t.id}">Повтор</button>
+        <button type="button" data-del="${t.id}">Удалить</button>
+      </div>
+      <div class="swipe-row">
+        <div class="grow"><div class="title">${esc(t.category_icon || "❔")} ${esc(t.category_name || "Без категории")}</div>
+        <div class="sub">${fmtDate(t.created_at)}${t.comment ? " · " + esc(t.comment) : ""}</div></div>
+        <span class="amount ${t.type === "income" ? "amount-income" : "amount-expense"}">${t.type === "income" ? "+" : "-"}${fmt(t.amount)}</span>
+      </div>
     </div>`).join("") : '<div class="muted">Операций пока нет</div>';
 
   $("#tx-more-btn").classList.toggle("hidden", txs.length < state.txLimit);
+  attachSwipe($("#transactions"));
 
   $$("#transactions [data-del]").forEach((b) => b.addEventListener("click", async () => {
-    await api(`/api/transactions/${b.dataset.del}`, { method: "DELETE" });
-    haptic("medium"); toast("Удалено"); renderFinance();
+    const id = Number(b.dataset.del);
+    const tx = txs.find((x) => x.id === id);
+    await api(`/api/transactions/${id}`, { method: "DELETE" });
+    haptic("medium");
+    toastUndo("Удалено", async () => {
+      if (tx) {
+        await api("/api/transactions", {
+          method: "POST",
+          body: JSON.stringify({ amount: tx.amount / 100, comment: tx.comment || "", type: tx.type, category_id: tx.category_id }),
+        });
+      }
+      toast("Восстановлено"); renderFinance();
+    });
+    renderFinance();
   }));
   $$("#transactions [data-repeat]").forEach((b) => b.addEventListener("click", async () => {
     await api(`/api/transactions/${b.dataset.repeat}/repeat`, { method: "POST" });
@@ -525,9 +641,11 @@ async function openTemplatesManageSheet() {
     </div>`;
   $("#sheet").classList.remove("hidden");
   $("#tpl-add").addEventListener("click", openTemplateSheet);
-  $$("#sheet-content [data-tpldel]").forEach((b) => b.addEventListener("click", async () => {
-    await api(`/api/templates/${b.dataset.tpldel}`, { method: "DELETE" });
-    haptic("medium"); toast("Удалено"); openTemplatesManageSheet();
+  $$("#sheet-content [data-tpldel]").forEach((b) => b.addEventListener("click", () => {
+    confirmDialog("Удалить шаблон?", async () => {
+      await api(`/api/templates/${b.dataset.tpldel}`, { method: "DELETE" });
+      haptic("medium"); toast("Удалено"); openTemplatesManageSheet();
+    });
   }));
 }
 
@@ -587,14 +705,15 @@ function habitSubtitle(h) {
   else if (h.habit_type === "avoid") parts.push("негативная");
   else parts.push("да / нет");
   if (h.schedule_type === "weekly_target") parts.push(`${h.schedule_value}×/нед`);
-  if (h.streak) parts.push(`🔥${h.streak}`);
+  if (h.streak) parts.push(h.habit_type === "avoid" ? `🛡 ${h.streak}` : `🔥${h.streak}`);
   return parts.join(" · ");
 }
 
 async function renderHabits() {
+  const monthParam = state.calMonth ? `?month=${state.calMonth}` : "";
   const [habits, calendar, routines] = await Promise.all([
     api("/api/habits"),
-    api("/api/habits/calendar"),
+    api(`/api/habits/calendar${monthParam}`),
     api("/api/routines"),
   ]);
   state.habits = habits;
@@ -603,12 +722,14 @@ async function renderHabits() {
   }
   let heat = null;
   if (state.selectedHabitId) {
-    try { heat = await api(`/api/habits/heatmap?habit_id=${state.selectedHabitId}`); } catch (_) {}
+    const hm = state.calMonth ? `&month=${state.calMonth}` : "";
+    try { heat = await api(`/api/habits/heatmap?habit_id=${state.selectedHabitId}${hm}`); } catch (_) {}
   }
   $("#habits-list").innerHTML = habits.length ? habits.map((h) => `
     <div class="list-item habit-row${h.id === state.selectedHabitId ? " selected" : ""}" data-select="${h.id}">
       <div class="grow"><div class="title">${esc(h.icon)} ${esc(h.title)}</div>
       <div class="sub">${habitSubtitle(h)}</div></div>
+      <span class="chev" aria-hidden="true">›</span>
       ${h.habit_type === "counter" ? `<button class="icon" data-step="${h.id}" title="Добавить шаг">➕</button>` : ""}
       <button class="icon" data-edit="${h.id}" title="Изменить">✏️</button>
       <button class="icon" data-log="${h.id}" title="Отметить">✔️</button>
@@ -803,9 +924,11 @@ async function openRoutinesManageSheet() {
     </div>`;
   $("#sheet").classList.remove("hidden");
   $("#routine-add").addEventListener("click", openRoutineSheet);
-  $$("#sheet-content [data-rundel]").forEach((b) => b.addEventListener("click", async () => {
-    await api(`/api/routines/${b.dataset.rundel}`, { method: "DELETE" });
-    haptic("medium"); toast("Удалено"); openRoutinesManageSheet();
+  $$("#sheet-content [data-rundel]").forEach((b) => b.addEventListener("click", () => {
+    confirmDialog("Удалить рутину?", async () => {
+      await api(`/api/routines/${b.dataset.rundel}`, { method: "DELETE" });
+      haptic("medium"); toast("Удалено"); openRoutinesManageSheet();
+    });
   }));
 }
 
@@ -981,9 +1104,11 @@ async function openRecurringManageSheet() {
     </div>`;
   $("#sheet").classList.remove("hidden");
   $("#rec-add").addEventListener("click", openRecurringSheet);
-  $$("#sheet-content [data-recdel]").forEach((b) => b.addEventListener("click", async () => {
-    await api(`/api/recurring/${b.dataset.recdel}`, { method: "DELETE" });
-    haptic("medium"); toast("Удалено"); openRecurringManageSheet();
+  $$("#sheet-content [data-recdel]").forEach((b) => b.addEventListener("click", () => {
+    confirmDialog("Удалить платёж?", async () => {
+      await api(`/api/recurring/${b.dataset.recdel}`, { method: "DELETE" });
+      haptic("medium"); toast("Удалено"); openRecurringManageSheet();
+    });
   }));
 }
 
@@ -1056,19 +1181,37 @@ async function renderNutrition() {
 
   const entries = data.entries || [];
   $("#nutrition-list").innerHTML = entries.length ? entries.map((e) => `
-    <div class="list-item">
-      <div class="grow"><div class="title">${esc(e.name)}</div>
-      <div class="sub">${MEAL_LABELS[e.meal] || "Прочее"} · 🔥${Math.round(e.calories)} ккал · Б${Math.round(e.protein)} Ж${Math.round(e.fat)} У${Math.round(e.carbs)}</div></div>
-      <button class="icon danger" data-nutdel="${e.id}">🗑</button>
+    <div class="list-item swipeable">
+      <div class="swipe-actions"><button type="button" data-nutdel="${e.id}">Удалить</button></div>
+      <div class="swipe-row">
+        <div class="grow"><div class="title">${esc(e.name)}</div>
+        <div class="sub">${MEAL_LABELS[e.meal] || "Прочее"} · 🔥${Math.round(e.calories)} ккал · Б${Math.round(e.protein)} Ж${Math.round(e.fat)} У${Math.round(e.carbs)}</div></div>
+      </div>
     </div>`).join("") : '<div class="muted">Записей за сегодня нет</div>';
+  attachSwipe($("#nutrition-list"));
 
   $$("#nutrition-list [data-nutdel]").forEach((b) => b.addEventListener("click", async () => {
-    await api(`/api/nutrition/${b.dataset.nutdel}`, { method: "DELETE" });
-    haptic("medium"); toast("Удалено"); renderNutrition();
+    const id = Number(b.dataset.nutdel);
+    const e = entries.find((x) => x.id === id);
+    await api(`/api/nutrition/${id}`, { method: "DELETE" });
+    haptic("medium");
+    toastUndo("Удалено", async () => {
+      if (e) {
+        await api("/api/nutrition", {
+          method: "POST",
+          body: JSON.stringify({
+            name: e.name, meal: e.meal, weight: e.weight || 0,
+            calories: e.calories, protein: e.protein, fat: e.fat, carbs: e.carbs,
+          }),
+        });
+      }
+      toast("Восстановлено"); renderNutrition();
+    });
+    renderNutrition();
   }));
 
   renderWater(water);
-  renderWeekly(weekly.days || []);
+  renderWeekly(weekly.days || [], tg.calories);
   renderWeight(weight.items || []);
 }
 
@@ -1082,16 +1225,21 @@ function renderWater(w) {
       <div class="muted">${pct}%</div></div>`;
 }
 
-function renderWeekly(days) {
+function renderWeekly(days, targetCal) {
   if (!days.length) { $("#nutrition-weekly").innerHTML = '<div class="muted">Нет данных</div>'; return; }
-  const max = Math.max(1, ...days.map((d) => d.calories));
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const max = Math.max(1, ...days.map((d) => Number(d.calories) || 0));
   const rows = days.map((d) => {
-    const w = Math.round((d.calories / max) * 100);
+    const cal = Number(d.calories) || 0;
+    const w = cal > 0 ? Math.max(6, Math.round((cal / max) * 100)) : 0;
+    const over = targetCal && cal > targetCal;
+    const fill = cal > 0 ? `<div class="trend-fill ${over ? "over" : "cal"}" style="width:${w}%"></div>` : "";
+    const isToday = d.date === todayKey;
     return `
-      <div class="trend-row">
-        <span class="trend-month">${d.date.slice(5)}</span>
-        <div class="trend-track"><div class="trend-fill expense" style="width:${w}%"></div></div>
-        <span class="trend-nums"><span class="amount-expense">${Math.round(d.calories)}</span></span>
+      <div class="trend-row${isToday ? " today" : ""}">
+        <span class="trend-month">${fmtDayMonth(d.date)}</span>
+        <div class="trend-track">${fill}</div>
+        <span class="trend-nums"><span class="cal-val">${cal > 0 ? Math.round(cal) : "—"}</span></span>
       </div>`;
   }).join("");
   $("#nutrition-weekly").innerHTML = `<div class="trend">${rows}</div>`;
@@ -1107,11 +1255,11 @@ function renderWeight(items) {
   const latest = sorted[sorted.length - 1];
   const first = sorted[0];
   const delta = Number(latest.weight_kg) - Number(first.weight_kg);
-  const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+  const arrow = delta > 0 ? "↑" : delta < 0 ? "↓" : "→";
   $("#weight-summary").innerHTML = `
     <div class="stat-grid">
-      <div class="stat"><span class="muted">Текущий</span><b>${Number(latest.weight_kg).toFixed(1)} кг</b></div>
-      <div class="stat"><span class="muted">Изменение</span><b class="${delta < 0 ? "amount-income" : "amount-expense"}">${sign}${Math.abs(delta).toFixed(1)} кг</b></div>
+      <div class="stat"><span class="muted">Текущий</span><b>${fmtNum(latest.weight_kg, 1)} кг</b></div>
+      <div class="stat"><span class="muted">Изменение</span><b>${arrow} ${fmtNum(Math.abs(delta), 1)} кг</b></div>
     </div>`;
   const pts = sorted.slice(-30);
   const ws = pts.map((p) => Number(p.weight_kg));
@@ -1119,17 +1267,20 @@ function renderWeight(items) {
   const span = (max - min) || 1;
   const W = 300, H = 100, pad = 10;
   const step = pts.length > 1 ? (W - 2 * pad) / (pts.length - 1) : 0;
-  const coords = pts.map((p, i) => {
+  const xy = pts.map((p, i) => {
     const x = pad + i * step;
     const y = H - pad - ((Number(p.weight_kg) - min) / span) * (H - 2 * pad);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(" ");
+    return [x, y];
+  });
+  const coords = xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const dots = xy.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.5" fill="#2f81f7"></circle>`).join("");
   $("#weight-chart").innerHTML = `
     <svg viewBox="0 0 ${W} ${H}" width="100%" height="100" preserveAspectRatio="none">
       <polyline points="${coords}" fill="none" stroke="#2f81f7" stroke-width="2"></polyline>
+      ${dots}
     </svg>
     <div class="muted" style="display:flex;justify-content:space-between">
-      <span>${esc(first.log_date)}</span><span>${esc(latest.log_date)}</span></div>`;
+      <span>${fmtDayMonth(first.log_date)}</span><span>${fmtDayMonth(latest.log_date)}</span></div>`;
 }
 
 async function openNutritionAddSheet() {
@@ -1300,20 +1451,31 @@ async function openProductsManageSheet() {
   $("#sheet-title").textContent = "Продукты";
   $("#sheet-content").innerHTML = `
     <div class="col">
-      ${products.length ? products.map((p) => `
-        <div class="list-item">
-          <div class="grow"><div class="title">${esc(p.name)}</div>
-          <div class="sub">🔥${Math.round(p.calories)} · Б${Math.round(p.protein)} Ж${Math.round(p.fat)} У${Math.round(p.carbs)} (на 100 г)</div></div>
-          <button class="icon danger" data-proddel="${p.id}">🗑</button>
-        </div>`).join("") : '<div class="muted">Справочник пуст</div>'}
+      <input id="prod-search" type="search" placeholder="Поиск продукта…">
+      <div id="prod-list" class="col"></div>
       <button id="product-add-btn" class="primary">➕ Добавить продукт</button>
     </div>`;
   $("#sheet").classList.remove("hidden");
   $("#product-add-btn").addEventListener("click", openProductSheet);
-  $$("#sheet-content [data-proddel]").forEach((b) => b.addEventListener("click", async () => {
-    await api(`/api/nutrition/products/${b.dataset.proddel}`, { method: "DELETE" });
-    haptic("medium"); toast("Удалено"); openProductsManageSheet();
-  }));
+
+  const renderList = (filter) => {
+    const q = (filter || "").trim().toLowerCase();
+    const list = products.filter((p) => !q || p.name.toLowerCase().includes(q));
+    $("#prod-list").innerHTML = list.length ? list.map((p) => `
+      <div class="list-item">
+        <div class="grow"><div class="title">${esc(p.name)}</div>
+        <div class="sub">🔥${Math.round(p.calories)} · Б${Math.round(p.protein)} Ж${Math.round(p.fat)} У${Math.round(p.carbs)} (на 100 г)</div></div>
+        <button class="icon danger" data-proddel="${p.id}">🗑</button>
+      </div>`).join("") : '<div class="muted">Ничего не найдено</div>';
+    $$("#prod-list [data-proddel]").forEach((b) => b.addEventListener("click", () => {
+      confirmDialog("Удалить продукт?", async () => {
+        await api(`/api/nutrition/products/${b.dataset.proddel}`, { method: "DELETE" });
+        haptic("medium"); toast("Удалено"); openProductsManageSheet();
+      });
+    }));
+  };
+  renderList("");
+  $("#prod-search").addEventListener("input", (e) => renderList(e.target.value));
 }
 
 function openProductSheet() {
@@ -1400,9 +1562,11 @@ async function openDebtsManageSheet() {
     await api(`/api/debts/${b.dataset.settle}/settle`, { method: "POST" });
     haptic("medium"); toast("Закрыт"); openDebtsManageSheet();
   }));
-  $$("#sheet-content [data-debtdel]").forEach((b) => b.addEventListener("click", async () => {
-    await api(`/api/debts/${b.dataset.debtdel}`, { method: "DELETE" });
-    haptic("medium"); toast("Удалено"); openDebtsManageSheet();
+  $$("#sheet-content [data-debtdel]").forEach((b) => b.addEventListener("click", () => {
+    confirmDialog("Удалить долг?", async () => {
+      await api(`/api/debts/${b.dataset.debtdel}`, { method: "DELETE" });
+      haptic("medium"); toast("Удалено"); openDebtsManageSheet();
+    });
   }));
 }
 

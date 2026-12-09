@@ -102,6 +102,8 @@ EnvironmentFile=${APP_DIR}/.env
 ExecStart=${APP_DIR}/venv/bin/python ${APP_DIR}/main.py
 Restart=always
 RestartSec=5
+TimeoutStopSec=10
+KillMode=mixed
 StandardOutput=append:${APP_DIR}/logs/lops.log
 StandardError=append:${APP_DIR}/logs/lops.log
 

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d1117">
   <title>LOPS — Life Ops</title>
-  <link rel="stylesheet" href="/static/style.css?v=12">
+  <link rel="stylesheet" href="/static/style.css?v=13">
   <!-- telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и
        подключается в конце body перед app.js: telegram.org может быть
        недоступен у клиента, локальная копия грузится с нашего домена. -->
@@ -68,10 +68,12 @@
         </div>
 
         <div class="card">
-          <h2>Операции</h2>
+          <div class="card-head">
+            <h2>Операции</h2>
+            <button id="export-btn" class="mini">⬇️ Excel</button>
+          </div>
           <div id="transactions"></div>
           <button id="tx-more-btn" class="ghost hidden">Показать ещё</button>
-          <button id="export-btn" class="ghost">⬇️ Экспорт в Excel</button>
         </div>
       </section>
 
@@ -141,6 +143,6 @@
   </div>
 
   <script src="/static/telegram-web-app.js"></script>
-  <script src="/static/app.js?v=12"></script>
+  <script src="/static/app.js?v=13"></script>
 </body>
 </html>

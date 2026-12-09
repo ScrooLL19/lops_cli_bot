@@ -298,3 +298,23 @@ button.danger { color: var(--danger); }
 }
 .wd-opt.active { border-color: var(--accent); background: rgba(47, 129, 247, .15); color: var(--text); }
 .check-row { flex-direction: row !important; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
+
+/* Заголовок карточки с компактной кнопкой */
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card-head h2 { margin: 0; }
+.mini {
+  padding: 5px 10px;
+  font-size: 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--accent-2);
+}
+.onb {
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.hm-line { font-size: 13px; margin-bottom: 8px; }

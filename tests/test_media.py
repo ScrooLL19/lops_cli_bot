@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from modules.media_stub import _extract_receipt_data, _parse_receipt_json
+from modules.media_stub import _extract_receipt_data, _parse_receipt_json, _to_float
 
 
 def test_parse_plain_json() -> None:
@@ -44,3 +44,16 @@ def test_extract_receipt_data_from_function_call_string() -> None:
 def test_extract_receipt_data_fallback_to_content() -> None:
     message = {"content": '{"total": 9, "items": []}'}
     assert _extract_receipt_data(message)["total"] == 9
+
+
+def test_to_float_russian_format() -> None:
+    assert _to_float("1 234,56") == 1234.56
+    assert _to_float("1 234,56 ₽") == 1234.56
+    assert _to_float("1\u00a0234,56 руб.") == 1234.56
+
+
+def test_to_float_plain_and_invalid() -> None:
+    assert _to_float(100) == 100.0
+    assert _to_float("250.5") == 250.5
+    assert _to_float(None) == 0.0
+    assert _to_float("abc") == 0.0

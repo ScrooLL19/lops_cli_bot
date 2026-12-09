@@ -24,7 +24,7 @@ from api import (
     routes_settings,
     routes_system,
 )
-from bot import handlers
+from bot import handlers, keyboards
 from core import access, error_reporter, runtime
 from core.config import BASE_DIR, get_settings
 from core.database import init_database
@@ -111,19 +111,32 @@ def _app_version() -> str:
 
 
 async def _notify_startup(bot: Bot, webapp_url: str) -> None:
-    """Отправить администратору стартовое сообщение при запуске/перезапуске."""
+    """Отправить администратору приветствие при запуске/перезапуске.
+
+    После обновления приходит то же приветствие, что и по команде ``/help``
+    (``HELP_TEXT`` + клавиатура разделов), плюс заголовок с версией и кнопка дашборда.
+    """
     admin_id = settings.admin_id
     if not admin_id:
         return
-    lines = [f"🔄 <b>LOPS запущен</b> (v{_app_version()})"]
+    header = f"🔄 <b>LOPS запущен</b> (v{_app_version()})"
     if webapp_url and webapp_url.startswith("https://"):
-        lines.append(f'📊 Mini App: <a href="{webapp_url}">открыть</a>')
+        header += f'\n📊 Mini App: <a href="{webapp_url}">открыть</a>'
 
-    async def _send() -> None:
-        await bot.send_message(admin_id, "\n".join(lines))
+    async def _send_header() -> None:
+        await bot.send_message(
+            admin_id, header, reply_markup=keyboards.dashboard_reply_keyboard(webapp_url)
+        )
+
+    async def _send_help() -> None:
+        # Приветствие и справка — тот же текст, что и по команде /help.
+        await bot.send_message(
+            admin_id, handlers.HELP_TEXT, reply_markup=keyboards.start_keyboard()
+        )
 
     try:
-        await _retry(_send)
+        await _retry(_send_header)
+        await _retry(_send_help)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Не удалось отправить стартовое сообщение: %s", exc)
 

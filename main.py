@@ -80,20 +80,22 @@ async def main() -> None:
         settings.webapp_url or "(не задан)",
     )
 
-    # Запускаем polling и веб-сервер как отдельные задачи.
-    # handle_signals=False — сигналы (SIGTERM/SIGINT) обрабатывает uvicorn,
+    # Веб-сервер и polling — отдельные задачи.
+    # Сигналы (SIGTERM/SIGINT) обрабатывает aiogram; uvicorn их не перехватывает,
     # чтобы остановка по systemd завершалась быстро и без зависаний.
-    polling_task = asyncio.create_task(dispatcher.start_polling(bot, handle_signals=False))
+    server.install_signal_handlers = lambda: None  # type: ignore[assignment]
+    polling_task = asyncio.create_task(dispatcher.start_polling(bot))
     server_task = asyncio.create_task(server.serve())
 
     try:
-        _, pending = await asyncio.wait(
+        await asyncio.wait(
             {polling_task, server_task}, return_when=asyncio.FIRST_COMPLETED
         )
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
     finally:
+        for task in (polling_task, server_task):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(polling_task, server_task, return_exceptions=True)
         scheduler.shutdown(wait=False)
         await bot.session.close()
         logger.info("LOPS остановлен")

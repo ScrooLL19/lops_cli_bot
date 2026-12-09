@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d1117">
   <title>LOPS — Life Ops</title>
-  <link rel="stylesheet" href="/static/style.css?v=15">
+  <link rel="stylesheet" href="/static/style.css?v=16">
   <!-- telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и
        подключается в конце body перед app.js: telegram.org может быть
        недоступен у клиента, локальная копия грузится с нашего домена. -->
@@ -142,6 +142,11 @@
           <button id="check-update-btn" class="ghost">🔄 Проверить обновление</button>
           <div id="update-info" class="muted"></div>
         </div>
+        <div class="card hidden" id="admin-card">
+          <h2>Пользователи</h2>
+          <div id="admin-users" class="muted"></div>
+          <button id="manage-users-btn" class="ghost">⚙️ Управление доступом</button>
+        </div>
       </section>
     </main>
 
@@ -165,6 +170,6 @@
   </div>
 
   <script src="/static/telegram-web-app.js"></script>
-  <script src="/static/app.js?v=15"></script>
+  <script src="/static/app.js?v=16"></script>
 </body>
 </html>

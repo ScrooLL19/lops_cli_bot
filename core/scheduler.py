@@ -8,6 +8,7 @@ from aiogram import Bot
 from aiogram.types import BufferedInputFile
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from core import error_reporter
 from core.config import get_settings
 from core.database import get_db
 from core.logging import get_logger
@@ -135,6 +136,7 @@ async def tick(bot: Bot) -> None:
             await _check_budget_alerts(bot, user_id, local)
         except Exception as exc:  # noqa: BLE001
             logger.exception("Ошибка tick для пользователя %s: %s", user_id, exc)
+            await error_reporter.report_error("scheduler", exc)
 
     # Ночной бэкап (по UTC-времени сервера)
     if now_utc.strftime("%H:%M") == settings.backup_time:

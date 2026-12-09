@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     git_branch: str = "main"
     app_dir: str = "/opt/lops_cli_bot"
 
+    # --------------------- Доступ ---------------------
+    access_requests_enabled: bool = True  # принимать заявки на доступ от незнакомцев
+
     # --------------------- GigaChat Vision ---------------------
     vision_enabled: bool = False
     gigachat_credentials: str = ""  # ключ авторизации = base64(client_id:client_secret)

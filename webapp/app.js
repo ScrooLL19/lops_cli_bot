@@ -606,6 +606,20 @@ async function renderSettings() {
   const ver = await api("/api/system/version");
   $("#about").textContent = `Версия ${ver.version} · ${ver.commit || "—"}`;
   $("#version").textContent = "v" + ver.version;
+
+  const adminCard = $("#admin-card");
+  if (adminCard) {
+    adminCard.classList.toggle("hidden", !me.is_admin);
+    if (me.is_admin) {
+      try {
+        const data = await api("/api/admin/users");
+        const userCount = (data.users || []).length;
+        const reqCount = (data.requests || []).length;
+        $("#admin-users").textContent =
+          `Разрешено: ${userCount}` + (reqCount ? ` · заявок: ${reqCount}` : "");
+      } catch (_) {}
+    }
+  }
 }
 
 /* --------------------------- Обработчики --------------------------- */
@@ -1098,6 +1112,71 @@ function openDebtSheet() {
   });
 }
 
+/* --------------------------- Доступ (админ) --------------------------- */
+
+async function openUsersManageSheet() {
+  const data = await api("/api/admin/users");
+  const users = data.users || [];
+  const requests = data.requests || [];
+  $("#sheet-title").textContent = "Доступ";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      <h3>Заявки на доступ</h3>
+      ${requests.length ? requests.map((r) => `
+        <div class="list-item">
+          <div class="grow"><div class="title">${r.username ? "@" + esc(r.username) : "ID " + r.user_id}</div>
+          <div class="sub">id ${r.user_id} · ${esc((r.last_seen || "").slice(0, 16).replace("T", " "))}</div></div>
+          <button class="icon" data-approve="${r.user_id}">✅</button>
+          <button class="icon danger" data-reject="${r.user_id}">✖️</button>
+        </div>`).join("") : '<div class="muted">Новых заявок нет</div>'}
+      <h3>Разрешённые</h3>
+      ${users.length ? users.map((u) => `
+        <div class="list-item">
+          <div class="grow"><div class="title">${u.username ? "@" + esc(u.username) : "ID " + u.user_id}</div>
+          <div class="sub">${u.user_id ? "id " + u.user_id : "только по @username"}${u.is_active ? "" : " · отключён"}</div></div>
+          <button class="icon danger" data-remove="${u.id}">🗑</button>
+        </div>`).join("") : '<div class="muted">Пусто — доступ открыт всем</div>'}
+      <form id="user-add-form" class="col">
+        <label>Telegram ID
+          <input id="user-add-id" type="number" inputmode="numeric" placeholder="напр. 123456789">
+        </label>
+        <label>или @username
+          <input id="user-add-name" type="text" placeholder="напр. @ivan">
+        </label>
+        <button type="submit" class="primary">Добавить</button>
+      </form>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+
+  const reloadSheet = () => openUsersManageSheet();
+  $$("#sheet-content [data-approve]").forEach((b) => b.addEventListener("click", async () => {
+    await api(`/api/admin/requests/${b.dataset.approve}/approve`, { method: "POST" });
+    haptic("medium"); toast("Доступ выдан"); reloadSheet();
+  }));
+  $$("#sheet-content [data-reject]").forEach((b) => b.addEventListener("click", async () => {
+    await api(`/api/admin/requests/${b.dataset.reject}/reject`, { method: "POST" });
+    haptic("medium"); toast("Отклонено"); reloadSheet();
+  }));
+  $$("#sheet-content [data-remove]").forEach((b) => b.addEventListener("click", async () => {
+    await api(`/api/admin/users/${b.dataset.remove}`, { method: "DELETE" });
+    haptic("medium"); toast("Удалено"); reloadSheet();
+  }));
+  $("#user-add-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const rawId = $("#user-add-id").value.trim();
+    const uid = rawId ? parseInt(rawId, 10) : null;
+    const name = $("#user-add-name").value.trim() || null;
+    if (!uid && !name) { toast("Укажите ID или @username", true); return; }
+    try {
+      await api("/api/admin/users", {
+        method: "POST",
+        body: JSON.stringify({ user_id: uid, username: name }),
+      });
+      haptic("medium"); toast("Добавлено"); reloadSheet();
+    } catch (e) { toast(e.message, true); }
+  });
+}
+
 function setupHandlers() {
   $$(".tabbtn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   $("#add-habit-btn").addEventListener("click", () => openHabitSheet());
@@ -1108,6 +1187,7 @@ function setupHandlers() {
   $("#nutrition-add-btn").addEventListener("click", openNutritionAddSheet);
   $("#nutrition-targets-btn").addEventListener("click", openNutritionTargetsSheet);
   $("#manage-debts-btn").addEventListener("click", openDebtsManageSheet);
+  $("#manage-users-btn").addEventListener("click", openUsersManageSheet);
   $("#tx-more-btn").addEventListener("click", () => { state.txLimit += 50; renderFinance(); });
 
   $("#quick-add").addEventListener("submit", async (e) => {

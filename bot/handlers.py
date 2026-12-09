@@ -9,6 +9,7 @@ from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, Message
 
+from core import access
 from core.config import get_settings
 from core.database import get_db
 from core.logging import get_logger
@@ -36,7 +37,7 @@ HELP_TEXT = (
 
 
 def _is_allowed(user_id: int, username: str | None) -> bool:
-    return settings.is_user_allowed(user_id, username)
+    return access.is_allowed(user_id, username)
 
 
 async def _ensure_user(message: Message) -> None:
@@ -60,7 +61,8 @@ async def _maybe_alert_limits(user_id: int, message: Message) -> None:
 @router.message(CommandStart())
 async def cmd_start(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
-        await message.answer("⛔ Доступ запрещён.")
+        await access.record_request(message.from_user.id, message.from_user.username)
+        await message.answer("⛔ Доступ ограничен.")
         return
     await _ensure_user(message)
     await message.answer(
@@ -157,7 +159,9 @@ async def handle_text(message: Message) -> None:
 async def _handle_receipt(message: Message, receipt: media_stub.ReceiptResult) -> None:
     amount_cents = int(round(receipt.total * 100))
     comment = "Чек"
-    category_id = await finance.resolve_category(message.from_user.id, comment, finance.EXPENSE)
+    # Категорию определяем по позициям чека (ключевые слова/история), затем fallback.
+    cat_text = " ".join(item.name for item in receipt.items) or comment
+    category_id = await finance.resolve_category(message.from_user.id, cat_text, finance.EXPENSE)
     receipt_json = json.dumps(
         {"total": receipt.total, "items": [i.__dict__ for i in receipt.items]},
         ensure_ascii=False,

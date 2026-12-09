@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 
 from api.deps import get_current_user
 from api.schemas import SettingsIn, rubles_to_cents
+from core.config import get_settings
 from core.database import get_db
 from core.security import TelegramUser
 
@@ -16,6 +17,7 @@ router = APIRouter(prefix="/api", tags=["settings"])
 async def me(user: TelegramUser = Depends(get_current_user)) -> dict:
     db = get_db()
     row = await db.ensure_user(user.id, user.username)
+    admin_id = get_settings().admin_id
     return {
         "user_id": row["user_id"],
         "username": row["username"],
@@ -23,6 +25,7 @@ async def me(user: TelegramUser = Depends(get_current_user)) -> dict:
         "timezone": row["timezone"],
         "morning_time": row["morning_time"],
         "evening_time": row["evening_time"],
+        "is_admin": admin_id is not None and user.id == admin_id,
     }
 
 

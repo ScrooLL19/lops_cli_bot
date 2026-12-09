@@ -8,7 +8,9 @@ main.py обновил кнопку меню бота.
 Особенности:
 - аккаунт/логин Cloudflare не нужен;
 - URL меняется при каждом запуске — кнопка меню переустанавливается на лету;
-- используется ``--protocol http2`` (устойчивее для мобильных WebView, чем QUIC).
+- используется ``--protocol http2`` (устойчивее для мобильных WebView, чем QUIC);
+- при сбое cloudflared процесс перезапускается (с небольшим числом попыток);
+- вывод cloudflared логируется, а при ненулевом коде выхода — как ошибка.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import asyncio
 import platform
 import re
 import stat
+from collections import deque
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -78,25 +81,49 @@ async def ensure_cloudflared(settings: Settings) -> Path | None:
 
 
 class QuickTunnel:
-    """Жизненный цикл процесса cloudflared Quick Tunnel."""
+    """Жизненный цикл процесса cloudflared Quick Tunnel (с перезапуском при сбое)."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.url: str = ""
+        self.max_attempts = 5
+        self.retry_delay = 10
         self._proc: asyncio.subprocess.Process | None = None
         self._task: asyncio.Task | None = None
+        self._stopping = False
 
     async def start(self, on_url: Callable[[str], Awaitable[None]]) -> None:
         """Запустить туннель в фоне (не блокирует запуск приложения)."""
+        self._stopping = False
+        self._task = asyncio.create_task(self._run(on_url))
+
+    async def _run(self, on_url: Callable[[str], Awaitable[None]]) -> None:
+        # Скачивание бинаря может быть долгим — делаем это в фоне, не блокируя старт
+        # веб-сервера (иначе первый запуск «зависает» на загрузке cloudflared).
         binary = await ensure_cloudflared(self.settings)
         if binary is None:
             logger.warning("Quick Tunnel пропущен: cloudflared недоступен")
             return
-        self._task = asyncio.create_task(self._run(binary, on_url))
+        for attempt in range(1, self.max_attempts + 1):
+            code = await self._run_once(binary, on_url)
+            if self._stopping:
+                return
+            logger.warning(
+                "cloudflared Quick Tunnel завершился (код %s); перезапуск %d/%d через %d с",
+                code,
+                attempt,
+                self.max_attempts,
+                self.retry_delay,
+            )
+            try:
+                await asyncio.sleep(self.retry_delay)
+            except asyncio.CancelledError:
+                return
+        logger.error("Quick Tunnel: исчерпаны попытки запуска cloudflared")
 
-    async def _run(
+    async def _run_once(
         self, binary: Path, on_url: Callable[[str], Awaitable[None]]
-    ) -> None:
+    ) -> int | None:
         cmd = [
             str(binary),
             "tunnel",
@@ -115,11 +142,14 @@ class QuickTunnel:
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Не удалось запустить cloudflared: %s", exc)
-            return
+            return None
 
         assert self._proc.stdout is not None
+        output: deque[str] = deque(maxlen=80)
         async for raw_line in self._proc.stdout:
-            line = raw_line.decode("utf-8", errors="ignore")
+            line = raw_line.decode("utf-8", errors="ignore").rstrip()
+            output.append(line)
+            logger.debug("cloudflared: %s", line)
             url = extract_tunnel_url(line)
             if url and url != self.url:
                 self.url = url
@@ -129,11 +159,18 @@ class QuickTunnel:
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Ошибка обработки URL туннеля: %s", exc)
 
-        await self._proc.wait()
-        logger.info("cloudflared Quick Tunnel завершился (код %s)", self._proc.returncode)
+        code = await self._proc.wait()
+        if code not in (0, None):
+            logger.error(
+                "cloudflared завершился (код %s). Последний вывод:\n%s",
+                code,
+                "\n".join(output),
+            )
+        return code
 
     async def stop(self) -> None:
         """Остановить туннель и фоновую задачу."""
+        self._stopping = True
         if self._task is not None and not self._task.done():
             self._task.cancel()
         proc, self._proc = self._proc, None

@@ -79,6 +79,28 @@ async def _configure_webapp(bot: Bot, url: str) -> None:
         logger.warning("Не удалось установить кнопку меню: %s", exc)
 
 
+def _app_version() -> str:
+    """Текущая версия приложения из файла VERSION."""
+    try:
+        return (BASE_DIR / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return "?"
+
+
+async def _notify_startup(bot: Bot, webapp_url: str) -> None:
+    """Отправить администратору стартовое сообщение при запуске/перезапуске."""
+    admin_id = settings.admin_id
+    if not admin_id:
+        return
+    lines = [f"🔄 <b>LOPS запущен</b> (v{_app_version()})"]
+    if webapp_url and webapp_url.startswith("https://"):
+        lines.append(f'📊 Mini App: <a href="{webapp_url}">открыть</a>')
+    try:
+        await bot.send_message(admin_id, "\n".join(lines))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось отправить стартовое сообщение: %s", exc)
+
+
 async def main() -> None:
     setup_logging(settings.log_level)
 
@@ -116,9 +138,12 @@ async def main() -> None:
         async def _on_tunnel_url(url: str) -> None:
             runtime.set_webapp_url(url)
             await _configure_webapp(bot, url)
+            await _notify_startup(bot, url)
 
         tunnel = QuickTunnel(settings)
         await tunnel.start(_on_tunnel_url)
+    else:
+        await _notify_startup(bot, runtime.get_webapp_url(settings.webapp_url))
 
     scheduler = start_scheduler(bot)
 

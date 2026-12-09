@@ -111,7 +111,7 @@ html, body {
 .chev { color: var(--muted); font-size: 20px; line-height: 1; }
 
 /* Свайп-действия (свайп влево раскрывает действия) */
-.swipeable { position: relative; overflow: hidden; padding: 0; }
+.swipeable { position: relative; display: block; overflow: hidden; padding: 0; border-radius: 10px; }
 .swipeable .swipe-actions {
   position: absolute; inset: 0;
   display: flex; justify-content: flex-end; align-items: stretch;

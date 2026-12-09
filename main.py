@@ -69,6 +69,7 @@ async def main() -> None:
         port=settings.web_port,
         log_level="warning",
         access_log=False,
+        timeout_graceful_shutdown=5,
     )
     server = uvicorn.Server(config)
 
@@ -79,11 +80,19 @@ async def main() -> None:
         settings.webapp_url or "(не задан)",
     )
 
+    # Запускаем polling и веб-сервер как отдельные задачи.
+    # handle_signals=False — сигналы (SIGTERM/SIGINT) обрабатывает uvicorn,
+    # чтобы остановка по systemd завершалась быстро и без зависаний.
+    polling_task = asyncio.create_task(dispatcher.start_polling(bot, handle_signals=False))
+    server_task = asyncio.create_task(server.serve())
+
     try:
-        await asyncio.gather(
-            server.serve(),
-            dispatcher.start_polling(bot),
+        _, pending = await asyncio.wait(
+            {polling_task, server_task}, return_when=asyncio.FIRST_COMPLETED
         )
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
     finally:
         scheduler.shutdown(wait=False)
         await bot.session.close()

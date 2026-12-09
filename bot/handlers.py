@@ -62,9 +62,9 @@ async def _maybe_alert_limits(user_id: int, message: Message) -> None:
     await notifications.dispatch_alerts(user_id, period, _send)
 
 
-def _nav_kb() -> InlineKeyboardMarkup:
-    """Инлайн-навигация по разделам (с кнопкой дашборда, если адрес задан)."""
-    return keyboards.nav_keyboard(runtime.get_webapp_url(settings.webapp_url))
+async def _templates_kb(user_id: int) -> InlineKeyboardMarkup | None:
+    """Клавиатура быстрых трат из шаблонов (None, если шаблонов нет)."""
+    return keyboards.templates_keyboard(await finance.get_templates(user_id))
 
 
 async def _today_text(user_id: int) -> str:
@@ -141,7 +141,8 @@ async def _water_text(user_id: int) -> str:
 
 
 async def _debts_text(user_id: int) -> str:
-    return _format_debts(await finance.get_debts(user_id))
+    # Только открытые долги: закрытые (в т.ч. отмеченные в Mini App) не показываем.
+    return _format_debts(await finance.get_debts(user_id, status="open"))
 
 
 async def _send_report(message: Message, user_id: int) -> None:
@@ -165,14 +166,17 @@ async def cmd_start(message: Message) -> None:
         HELP_TEXT,
         reply_markup=keyboards.dashboard_reply_keyboard(webapp_url),
     )
-    await message.answer("Быстрый доступ:", reply_markup=_nav_kb())
+    await message.answer("Разделы:", reply_markup=keyboards.start_keyboard())
+    templates_kb = await _templates_kb(message.from_user.id)
+    if templates_kb is not None:
+        await message.answer("⚡ Быстрые траты (одним тапом):", reply_markup=templates_kb)
 
 
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
         return
-    await message.answer(HELP_TEXT, reply_markup=_nav_kb())
+    await message.answer(HELP_TEXT, reply_markup=keyboards.start_keyboard())
 
 
 @router.message(Command("today"))
@@ -180,7 +184,9 @@ async def cmd_today(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
         return
     await _ensure_user(message)
-    await message.answer(await _today_text(message.from_user.id), reply_markup=_nav_kb())
+    await message.answer(
+        await _today_text(message.from_user.id), reply_markup=keyboards.today_keyboard()
+    )
 
 
 @router.message(Command("report"))
@@ -196,7 +202,9 @@ async def cmd_debts(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
         return
     await _ensure_user(message)
-    await message.answer(await _debts_text(message.from_user.id), reply_markup=_nav_kb())
+    await message.answer(
+        await _debts_text(message.from_user.id), reply_markup=keyboards.debts_keyboard()
+    )
 
 
 @router.message(Command("balance"))
@@ -204,7 +212,12 @@ async def cmd_balance(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
         return
     await _ensure_user(message)
-    await message.answer(await _balance_text(message.from_user.id), reply_markup=_nav_kb())
+    await message.answer(
+        await _balance_text(message.from_user.id), reply_markup=keyboards.finance_keyboard()
+    )
+    templates_kb = await _templates_kb(message.from_user.id)
+    if templates_kb is not None:
+        await message.answer("⚡ Быстрые траты:", reply_markup=templates_kb)
 
 
 @router.message(Command("stats"))
@@ -212,7 +225,9 @@ async def cmd_stats(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
         return
     await _ensure_user(message)
-    await message.answer(await _stats_text(message.from_user.id), reply_markup=_nav_kb())
+    await message.answer(
+        await _stats_text(message.from_user.id), reply_markup=keyboards.finance_keyboard()
+    )
 
 
 @router.message(Command("food"))
@@ -220,7 +235,9 @@ async def cmd_food(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
         return
     await _ensure_user(message)
-    await message.answer(await _food_text(message.from_user.id), reply_markup=_nav_kb())
+    await message.answer(
+        await _food_text(message.from_user.id), reply_markup=keyboards.nutrition_keyboard()
+    )
 
 
 @router.message(Command("water"))
@@ -236,7 +253,9 @@ async def cmd_water(message: Message) -> None:
         if amount > 0:
             await nutrition.add_water(user_id, amount)
             prefix = f"💧 Добавлено {amount} мл\n"
-    await message.answer(prefix + await _water_text(user_id), reply_markup=_nav_kb())
+    await message.answer(
+        prefix + await _water_text(user_id), reply_markup=keyboards.nutrition_keyboard()
+    )
 
 
 def _format_debts(debts: list[dict]) -> str:
@@ -382,21 +401,49 @@ async def on_nav(callback: CallbackQuery) -> None:
     await callback.answer()
     if callback.message is None:
         return
-    if target == "report":
-        await _send_report(callback.message, user_id)
-        return
-    builders = {
-        "today": _today_text,
-        "balance": _balance_text,
-        "stats": _stats_text,
-        "food": _food_text,
-        "water": _water_text,
-        "debts": _debts_text,
+    # Каждый раздел показывает свои, «нужные» кнопки (без повтора всего меню).
+    builders: dict[str, tuple] = {
+        "today": (_today_text, keyboards.today_keyboard),
+        "balance": (_balance_text, keyboards.finance_keyboard),
+        "stats": (_stats_text, keyboards.finance_keyboard),
+        "food": (_food_text, keyboards.nutrition_keyboard),
+        "water": (_water_text, keyboards.nutrition_keyboard),
+        "debts": (_debts_text, keyboards.debts_keyboard),
     }
-    builder = builders.get(target)
-    if builder is None:
+    entry = builders.get(target)
+    if entry is None:
         return
-    await callback.message.answer(await builder(user_id), reply_markup=_nav_kb())
+    builder, kb_factory = entry
+    await callback.message.answer(await builder(user_id), reply_markup=kb_factory())
+
+
+@router.callback_query(F.data.startswith("tpl:"))
+async def on_template_add(callback: CallbackQuery) -> None:
+    """Быстрая трата из шаблона: создаём операцию одним тапом."""
+    if not _is_allowed(callback.from_user.id, callback.from_user.username):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    user_id = callback.from_user.id
+    await get_db().ensure_user(user_id, callback.from_user.username)
+    template_id = int(callback.data.split(":", 1)[1])
+    templates = await finance.get_templates(user_id)
+    template = next((t for t in templates if int(t["id"]) == template_id), None)
+    if template is None:
+        await callback.answer("Шаблон не найден")
+        return
+    amount = int(template["amount"])
+    tx_id = await finance.add_transaction(
+        user_id, finance.EXPENSE, amount, template["category_id"], template["title"] or ""
+    )
+    await callback.answer(f"➕ {template['title']}")
+    if callback.message is not None:
+        icon = html.escape(template.get("icon") or "")
+        title = html.escape(template["title"] or "")
+        await callback.message.answer(
+            f"➖ Расход: <b>{finance.format_money(amount)}</b>\nШаблон: {icon} {title}".strip(),
+            reply_markup=keyboards.transaction_actions(tx_id),
+        )
+        await _maybe_alert_limits(user_id, callback.message)
 
 
 @router.callback_query(F.data.startswith("tx:cancel:"))

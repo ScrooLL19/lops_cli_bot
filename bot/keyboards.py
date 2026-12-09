@@ -11,6 +11,8 @@ from aiogram.types import (
 )
 
 # Форматы callback_data:
+#   nav:<section>                     (today/balance/stats/food/water/debts)
+#   tpl:<template_id>                 (быстрая трата из шаблона)
 #   tx:cancel:<transaction_id>
 #   habit:done:<habit_id>:<log_date>
 #   habit:step:<habit_id>:<log_date>
@@ -74,40 +76,98 @@ def recurring_actions(recurring_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def main_menu(webapp_url: str | None) -> InlineKeyboardMarkup | None:
-    """Инлайн-кнопка открытия Mini App (если задан WEBAPP_URL)."""
-    if not webapp_url or not webapp_url.startswith("https://"):
-        return None
+def start_keyboard() -> InlineKeyboardMarkup:
+    """Главное меню разделов бота (для /start и /help). Без кнопки «Отчёт»/дашборда."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="📊 Открыть дашборд", web_app=WebAppInfo(url=webapp_url))]
+            [
+                InlineKeyboardButton(text="☀️ Сегодня", callback_data="nav:today"),
+                InlineKeyboardButton(text="💰 Баланс", callback_data="nav:balance"),
+            ],
+            [
+                InlineKeyboardButton(text="📊 Статистика", callback_data="nav:stats"),
+                InlineKeyboardButton(text="🍽 Питание", callback_data="nav:food"),
+            ],
+            [
+                InlineKeyboardButton(text="💧 Вода", callback_data="nav:water"),
+                InlineKeyboardButton(text="💳 Долги", callback_data="nav:debts"),
+            ],
         ]
     )
 
 
-def nav_keyboard(webapp_url: str | None = None) -> InlineKeyboardMarkup:
-    """Инлайн-навигация по разделам бота (кнопки прямо в сообщениях)."""
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            InlineKeyboardButton(text="☀️ Сегодня", callback_data="nav:today"),
-            InlineKeyboardButton(text="💰 Баланс", callback_data="nav:balance"),
-        ],
-        [
-            InlineKeyboardButton(text="📊 Статистика", callback_data="nav:stats"),
-            InlineKeyboardButton(text="🍽 Питание", callback_data="nav:food"),
-        ],
-        [
-            InlineKeyboardButton(text="💧 Вода", callback_data="nav:water"),
-            InlineKeyboardButton(text="💳 Долги", callback_data="nav:debts"),
-        ],
-        [
-            InlineKeyboardButton(text="📄 Отчёт", callback_data="nav:report"),
-        ],
-    ]
-    if webapp_url and webapp_url.startswith("https://"):
-        rows.append(
-            [InlineKeyboardButton(text="📊 Открыть дашборд", web_app=WebAppInfo(url=webapp_url))]
+def today_keyboard() -> InlineKeyboardMarkup:
+    """Кнопки, уместные на сводке «Сегодня» (не повторяем всё меню)."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="💰 Баланс", callback_data="nav:balance"),
+                InlineKeyboardButton(text="📊 Статистика", callback_data="nav:stats"),
+            ],
+            [InlineKeyboardButton(text="💳 Долги", callback_data="nav:debts")],
+        ]
+    )
+
+
+def finance_keyboard() -> InlineKeyboardMarkup:
+    """Кнопки для финансовых сообщений (баланс/статистика)."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="💰 Баланс", callback_data="nav:balance"),
+                InlineKeyboardButton(text="📊 Статистика", callback_data="nav:stats"),
+            ],
+            [
+                InlineKeyboardButton(text="💳 Долги", callback_data="nav:debts"),
+                InlineKeyboardButton(text="☀️ Сегодня", callback_data="nav:today"),
+            ],
+        ]
+    )
+
+
+def nutrition_keyboard() -> InlineKeyboardMarkup:
+    """Кнопки для раздела «Питание» (еда/вода)."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🍽 Питание", callback_data="nav:food"),
+                InlineKeyboardButton(text="💧 Вода", callback_data="nav:water"),
+            ],
+            [InlineKeyboardButton(text="☀️ Сегодня", callback_data="nav:today")],
+        ]
+    )
+
+
+def debts_keyboard() -> InlineKeyboardMarkup:
+    """Кнопки для раздела «Долги»."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="💰 Баланс", callback_data="nav:balance"),
+                InlineKeyboardButton(text="☀️ Сегодня", callback_data="nav:today"),
+            ]
+        ]
+    )
+
+
+def templates_keyboard(templates: list[dict]) -> InlineKeyboardMarkup | None:
+    """Кнопки быстрого добавления трат из шаблонов (callback ``tpl:<id>``)."""
+    if not templates:
+        return None
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for template in templates[:10]:
+        icon = template.get("icon") or "💸"
+        title = template.get("title") or ""
+        label = f"{icon} {title}".strip()
+        row.append(
+            InlineKeyboardButton(text=label[:60], callback_data=f"tpl:{template['id']}")
         )
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

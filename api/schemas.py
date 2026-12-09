@@ -79,6 +79,7 @@ class HabitIn(BaseModel):
 class HabitUpdate(BaseModel):
     title: str | None = None
     icon: str | None = None
+    habit_type: Literal["boolean", "counter", "avoid"] | None = None
     target_value: int | None = None
     step_value: int | None = None
     min_value: int | None = None

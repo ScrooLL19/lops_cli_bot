@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from api.schemas import rubles_to_cents
-from modules.finance import INCOME, format_money, parse_transaction
+from modules.finance import INCOME, format_money, normalize_comment, parse_transaction
 
 
 def test_parse_expense_plain() -> None:
@@ -47,3 +47,9 @@ def test_format_money() -> None:
 def test_rubles_to_cents() -> None:
     assert rubles_to_cents(1.5) == 150
     assert rubles_to_cents(None) is None
+
+
+def test_normalize_comment() -> None:
+    assert normalize_comment("  Кофе   LATTE ") == "кофе latte"
+    assert normalize_comment("") == ""
+    assert normalize_comment("такси\tдом") == "такси дом"

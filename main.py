@@ -9,11 +9,13 @@ import uvicorn
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.types import ErrorEvent
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from api import (
+    routes_admin,
     routes_debts,
     routes_finance,
     routes_habits,
@@ -22,7 +24,7 @@ from api import (
     routes_system,
 )
 from bot import handlers
-from core import runtime
+from core import access, error_reporter, runtime
 from core.config import BASE_DIR, get_settings
 from core.database import init_database
 from core.logging import get_logger, setup_logging
@@ -37,12 +39,19 @@ def create_app() -> FastAPI:
     """Собрать FastAPI-приложение: системные и доменные роутеры + статика Mini App."""
     app = FastAPI(title="LOPS API", version="1.0.0", docs_url=None, redoc_url=None)
 
+    @app.exception_handler(Exception)
+    async def _on_unhandled(request, exc):  # noqa: ANN001
+        logger.exception("Необработанная ошибка API: %s", exc)
+        await error_reporter.report_error("api", exc)
+        return JSONResponse(status_code=500, content={"detail": "Internal Server Error"})
+
     app.include_router(routes_system.router)
     app.include_router(routes_settings.router)
     app.include_router(routes_finance.router)
     app.include_router(routes_habits.router)
     app.include_router(routes_nutrition.router)
     app.include_router(routes_debts.router)
+    app.include_router(routes_admin.router)
 
     if WEBAPP_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(WEBAPP_DIR)), name="static")
@@ -62,6 +71,7 @@ async def main() -> None:
         raise SystemExit(1)
 
     await init_database()
+    await access.ensure_seeded()
 
     bot = Bot(
         token=settings.bot_token,
@@ -70,6 +80,12 @@ async def main() -> None:
     runtime.set_bot(bot)  # доступ к боту из REST-роутов (напр. отправка отчёта в чат)
     dispatcher = Dispatcher()
     dispatcher.include_router(handlers.router)
+
+    @dispatcher.errors()
+    async def _on_error(event: ErrorEvent) -> bool:  # noqa: ANN001
+        logger.exception("Ошибка обработки апдейта: %s", event.exception)
+        await error_reporter.report_error("bot", event.exception)
+        return True
 
     # Кнопка меню (слева от поля ввода) открывает Mini App.
     # Telegram не поддерживает картинку-иконку у кнопки меню — используем эмодзи в тексте.

@@ -132,15 +132,48 @@ async def archive_category(user_id: int, category_id: int) -> None:
     await update_category(user_id, category_id, is_archived=1)
 
 
+def normalize_comment(comment: str) -> str:
+    """Нормализовать комментарий для сопоставления (регистр + лишние пробелы)."""
+    return " ".join((comment or "").lower().split())
+
+
+async def _category_from_history(user_id: int, comment: str, type: str) -> int | None:
+    """Самая частая категория для такого же комментария в прошлых операциях."""
+    if not comment:
+        return None
+    row = await get_db().fetchone(
+        """
+        SELECT t.category_id AS category_id, COUNT(*) AS cnt
+        FROM transactions t
+        JOIN categories c ON c.id = t.category_id
+        WHERE t.user_id = ? AND t.is_deleted = 0 AND t.type = ?
+          AND t.category_id IS NOT NULL AND c.type = ?
+          AND LOWER(TRIM(t.comment)) = ?
+        GROUP BY t.category_id
+        ORDER BY cnt DESC, MAX(t.created_at) DESC
+        LIMIT 1
+        """,
+        (user_id, type, type, comment),
+    )
+    return int(row["category_id"]) if row else None
+
+
 async def resolve_category(user_id: int, comment: str, type: str) -> int | None:
-    """Определить категорию по ключевым словам; fallback — системная категория."""
+    """Определить категорию: ключевые слова → история комментария → системный fallback."""
     categories = await get_categories(user_id, type=type)
-    text = (comment or "").lower()
-    for category in categories:
-        for keyword in (category["keywords"] or "").split(","):
-            keyword = keyword.strip().lower()
-            if keyword and keyword in text:
-                return int(category["id"])
+    text = normalize_comment(comment)
+    if text:
+        # 1. Ключевые слова категорий
+        for category in categories:
+            for keyword in (category["keywords"] or "").split(","):
+                keyword = keyword.strip().lower()
+                if keyword and keyword in text:
+                    return int(category["id"])
+        # 2. История: самая частая категория для этого комментария
+        history_id = await _category_from_history(user_id, text, type)
+        if history_id is not None:
+            return history_id
+    # 3. Системный fallback
     fallback_name = FALLBACK_INCOME if type == INCOME else FALLBACK_EXPENSE
     for category in categories:
         if category["name"] == fallback_name:

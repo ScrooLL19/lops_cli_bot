@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from urllib.parse import parse_qsl
 
+from core import access
 from core.config import Settings, get_settings
 
 DEFAULT_MAX_AGE_SECONDS = 24 * 60 * 60  # 24 часа
@@ -109,6 +110,6 @@ def authenticate(
     settings = settings or get_settings()
     pairs = verify_init_data(init_data, settings.bot_token)
     user = parse_user(pairs)
-    if not settings.dev_mode and not is_user_allowed(user, settings):
+    if not settings.dev_mode and not access.is_allowed(user.id, user.username):
         raise AuthError("Доступ запрещён")
     return user

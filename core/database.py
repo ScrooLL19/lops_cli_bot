@@ -184,6 +184,25 @@ CREATE TABLE IF NOT EXISTS debts (
     FOREIGN KEY (user_id) REFERENCES users(user_id)
 );
 
+-- Доступ пользователей (whitelist, управляемый из Mini App)
+CREATE TABLE IF NOT EXISTS allowed_users (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER UNIQUE,
+    username   TEXT,
+    is_active  INTEGER NOT NULL DEFAULT 1,
+    added_by   INTEGER,
+    created_at TEXT NOT NULL
+);
+
+-- Заявки на доступ от незнакомцев (без уведомлений админу)
+CREATE TABLE IF NOT EXISTS access_requests (
+    user_id    INTEGER PRIMARY KEY,
+    username   TEXT,
+    first_seen TEXT NOT NULL,
+    last_seen  TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'pending'
+);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_user_created ON transactions(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_transactions_user_deleted ON transactions(user_id, is_deleted);
 CREATE INDEX IF NOT EXISTS idx_habit_logs_user_date ON habit_logs(user_id, log_date);

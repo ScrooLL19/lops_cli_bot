@@ -158,6 +158,14 @@ class DebtUpdate(BaseModel):
     note: str | None = None
 
 
+# --------------------------- Админ / доступ ---------------------------
+
+
+class AdminUserIn(BaseModel):
+    user_id: int | None = None
+    username: str | None = None
+
+
 def rubles_to_cents(value: float | None) -> int | None:
     """Перевести рубли в копейки (без float-погрешностей)."""
     if value is None:

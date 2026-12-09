@@ -13,6 +13,9 @@ EnvironmentFile=/opt/lops_cli_bot/.env
 ExecStart=/opt/lops_cli_bot/venv/bin/python /opt/lops_cli_bot/main.py
 Restart=always
 RestartSec=5
+# Быстрая и предсказуемая остановка/перезапуск
+TimeoutStopSec=10
+KillMode=mixed
 # Логи
 StandardOutput=append:/opt/lops_cli_bot/logs/lops.log
 StandardError=append:/opt/lops_cli_bot/logs/lops.log

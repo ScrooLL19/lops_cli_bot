@@ -323,33 +323,9 @@ async function init() {
     tg?.disableVerticalSwipes?.();
   } catch (_) {}
 
-  // Временная диагностика окружения Telegram (видно в шапке).
-  const diag =
-    `tg=${tg ? "да" : "нет"} init=${tg?.initData ? tg.initData.length : 0} ` +
-    `hash=${location.hash ? "да" : "нет"} plt=${tg?.platform || "-"}`;
-  $("#version").textContent = diag;
-
-  // Отправляем клиентскую диагностику на сервер (временно, для отладки initData).
-  try {
-    fetch("/api/debug/client", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        tg: !!tg,
-        initLen: tg?.initData ? tg.initData.length : 0,
-        hashLen: location.hash ? location.hash.length : 0,
-        hash: (location.hash || "").slice(0, 160),
-        href: (location.href || "").slice(0, 160),
-        platform: tg?.platform || null,
-        tgVersion: tg?.version || null,
-        ua: (navigator.userAgent || "").slice(0, 160),
-      }),
-    }).catch(() => {});
-  } catch (_) {}
-
   setupHandlers();
   if (!(tg?.initData || initDataFromHash())) {
-    toast("initData недоступен — откройте дашборд кнопкой в боте", true);
+    toast("Откройте дашборд кнопкой в боте", true);
   }
   await loadTab("today");
 }

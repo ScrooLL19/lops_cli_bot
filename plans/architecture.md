@@ -167,7 +167,7 @@ flowchart TD
 
 Рекомендуемый процесс (важно для кнопки обновления):
 
-1. **Разработка на Windows** (`C:\Users\barab\Desktop\lops_cli_bot`):
+1. **Разработка на Windows** (`C:\path\to\lops_cli_bot`):
    - `git init` (один раз) → `git remote add origin https://github.com/ScrooLL19/LOPS.git`.
    - Коммит и `git push origin main`.
    - Альтернатива: загрузка файлов через GitHub Web UI (тоже создаёт коммиты).

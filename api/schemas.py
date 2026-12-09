@@ -1,0 +1,123 @@
+"""Pydantic-схемы запросов и ответов REST API LOPS."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+# --------------------------- Финансы ---------------------------
+
+
+class TransactionIn(BaseModel):
+    type: Literal["expense", "income"] = "expense"
+    amount: float = Field(gt=0, description="Сумма в рублях")
+    comment: str = ""
+    category_id: int | None = None
+
+
+class CategoryIn(BaseModel):
+    name: str
+    type: Literal["expense", "income"] = "expense"
+    icon: str = ""
+    monthly_limit: float | None = None
+    keywords: str = ""
+
+
+class CategoryUpdate(BaseModel):
+    name: str | None = None
+    icon: str | None = None
+    type: Literal["expense", "income"] | None = None
+    monthly_limit: float | None = None
+    keywords: str | None = None
+    is_archived: int | None = None
+
+
+class RecurringIn(BaseModel):
+    title: str
+    amount: float = Field(gt=0)
+    category_id: int | None = None
+    day_of_month: int = Field(ge=1, le=31)
+    remind_days_before: int = Field(default=2, ge=0, le=30)
+    type: Literal["expense", "income"] = "expense"
+
+
+class RecurringUpdate(BaseModel):
+    title: str | None = None
+    amount: float | None = None
+    category_id: int | None = None
+    day_of_month: int | None = Field(default=None, ge=1, le=31)
+    remind_days_before: int | None = None
+    is_active: int | None = None
+    type: Literal["expense", "income"] | None = None
+
+
+class TemplateIn(BaseModel):
+    title: str
+    amount: float = Field(gt=0)
+    category_id: int | None = None
+    icon: str = ""
+
+
+# --------------------------- Привычки ---------------------------
+
+
+class HabitIn(BaseModel):
+    title: str
+    icon: str = ""
+    habit_type: Literal["boolean", "counter", "avoid"] = "boolean"
+    target_value: int = 1
+    step_value: int = 1
+    min_value: int = 0
+    unit: str = ""
+    schedule_type: Literal["daily", "weekly_target"] = "daily"
+    schedule_value: list[int] | int = Field(default_factory=lambda: list(range(7)))
+    remind_times: list[str] = Field(default_factory=list)
+
+
+class HabitUpdate(BaseModel):
+    title: str | None = None
+    icon: str | None = None
+    target_value: int | None = None
+    step_value: int | None = None
+    min_value: int | None = None
+    unit: str | None = None
+    schedule_type: Literal["daily", "weekly_target"] | None = None
+    schedule_value: list[int] | int | None = None
+    remind_times: list[str] | None = None
+    is_archived: int | None = None
+
+
+class HabitLogIn(BaseModel):
+    log_date: str | None = None
+    status: Literal["done", "skipped", "frozen", "relapse"] = "done"
+    value: int | None = None
+    note: str = ""
+
+
+class HabitStepIn(BaseModel):
+    step: int | None = None
+    log_date: str | None = None
+
+
+class RoutineIn(BaseModel):
+    title: str
+    habit_ids: list[int] = Field(default_factory=list)
+
+
+# --------------------------- Настройки ---------------------------
+
+
+class SettingsIn(BaseModel):
+    monthly_budget: float | None = None
+    timezone: str | None = None
+    morning_time: str | None = None
+    evening_time: str | None = None
+
+
+def rubles_to_cents(value: float | None) -> int | None:
+    """Перевести рубли в копейки (без float-погрешностей)."""
+    if value is None:
+        return None
+    return int(round(value * 100))

@@ -1,0 +1,146 @@
+"""Формирование текстов сообщений бота: брифинг, чек-ин, алерты, недельный отчёт."""
+
+from __future__ import annotations
+
+from datetime import datetime, time, timedelta, timezone
+
+from aiogram.types import InlineKeyboardMarkup
+
+from core.database import get_db
+from core.timeutil import get_tz, local_now
+from modules import finance, habits
+from bot import keyboards
+
+
+async def _user_row(user_id: int):
+    return await get_db().fetchone("SELECT * FROM users WHERE user_id = ?", (user_id,))
+
+
+async def _today_spending(user_id: int, tz_name: str) -> int:
+    now = local_now(tz_name)
+    tz = get_tz(tz_name)
+    start_local = datetime.combine(now.date(), time.min, tzinfo=tz)
+    end_local = start_local + timedelta(days=1)
+    start_utc = start_local.astimezone(timezone.utc).isoformat()
+    end_utc = end_local.astimezone(timezone.utc).isoformat()
+    row = await get_db().fetchone(
+        """
+        SELECT COALESCE(SUM(amount), 0) AS total FROM transactions
+        WHERE user_id = ? AND is_deleted = 0 AND type = 'expense'
+          AND created_at >= ? AND created_at < ?
+        """,
+        (user_id, start_utc, end_utc),
+    )
+    return int(row["total"] or 0) if row else 0
+
+
+async def format_morning_briefing(user_id: int) -> str:
+    """Утренний брифинг: план привычек + дневной лимит + ближайшие списания."""
+    user = await _user_row(user_id)
+    tz_name = user["timezone"] if user else "Asia/Krasnoyarsk"
+
+    checklist = await habits.today_checklist(user_id)
+    budget = await finance.daily_budget(user_id)
+    recurring = await finance.upcoming_recurring(user_id, days=3)
+
+    lines = ["☀️ <b>Доброе утро! План на день</b>", ""]
+    if checklist:
+        lines.append("✅ <b>Привычки:</b>")
+        for item in checklist:
+            done = item.get("log") and item["log"]["status"] in ("done", "frozen")
+            mark = "✅" if done else "⬜"
+            streak = f" 🔥{item['streak']}" if item.get("streak") else ""
+            lines.append(f"{mark} {item['icon']} {item['title']}{streak}")
+    else:
+        lines.append("✅ Привычек на сегодня нет.")
+    lines.append("")
+
+    lines.append("💰 <b>Бюджет:</b>")
+    lines.append(f"• Лимит на день: <b>{finance.format_money(budget['per_day'])}</b>")
+    lines.append(
+        f"• Потрачено за месяц: {finance.format_money(budget['spent'])} из "
+        f"{finance.format_money(budget['budget'])} ({budget['percent']}%)"
+    )
+    lines.append("")
+
+    if recurring:
+        lines.append("📅 <b>Ближайшие платежи:</b>")
+        for item in recurring:
+            when = "сегодня" if item["days_left"] == 0 else f"через {item['days_left']} дн."
+            lines.append(f"• {item['title']} — {finance.format_money(int(item['amount']))} ({when})")
+
+    return "\n".join(lines).strip()
+
+
+async def format_evening_checkin(user_id: int) -> tuple[str, list[InlineKeyboardMarkup]]:
+    """Вечерний чек-ин: незакрытые привычки (с кнопками) + итоги трат за день."""
+    user = await _user_row(user_id)
+    tz_name = user["timezone"] if user else "Asia/Krasnoyarsk"
+    today = local_now(tz_name).date().isoformat()
+
+    checklist = await habits.today_checklist(user_id)
+    pending = [
+        item
+        for item in checklist
+        if not (item.get("log") and item["log"]["status"] in ("done", "frozen", "skipped"))
+    ]
+    spent = await _today_spending(user_id, tz_name)
+
+    lines = ["🌙 <b>Вечерний чек-ин</b>", ""]
+    if pending:
+        lines.append("Осталось закрыть:")
+        for item in pending:
+            lines.append(f"• {item['icon']} {item['title']}")
+    else:
+        lines.append("🎉 Все привычки на сегодня закрыты!")
+    lines.append("")
+    lines.append(f"💸 Потрачено за сегодня: <b>{finance.format_money(spent)}</b>")
+
+    keyboards_list: list[InlineKeyboardMarkup] = []
+    for item in pending:
+        keyboards_list.append(
+            keyboards.habit_actions(
+                item["id"], today, item["habit_type"] == habits.COUNTER
+            )
+        )
+    return "\n".join(lines), keyboards_list
+
+
+def format_limit_alert(alert: dict, threshold: int) -> str:
+    """Сообщение при достижении лимита категории (80% или 100%)."""
+    icon = "⚠️" if threshold == 80 else "🚨"
+    if threshold >= 100:
+        return (
+            f"{icon} <b>Лимит превышен!</b>\n"
+            f"{alert['icon']} {alert['name']}: потрачено "
+            f"{finance.format_money(alert['spent'])} из {finance.format_money(alert['limit'])} "
+            f"({alert['percent']}%)."
+        )
+    return (
+        f"{icon} <b>Лимит почти исчерпан</b>\n"
+        f"{alert['icon']} {alert['name']}: {alert['percent']}% "
+        f"({finance.format_money(alert['spent'])} из {finance.format_money(alert['limit'])})."
+    )
+
+
+async def format_weekly_report(user_id: int) -> str:
+    """Еженедельный отчёт по привычкам (вечер воскресенья)."""
+    user = await _user_row(user_id)
+    tz_name = user["timezone"] if user else "Asia/Krasnoyarsk"
+    now = local_now(tz_name)
+    month = f"{now.year:04d}-{now.month:02d}"
+
+    habits_list = await habits.get_habits(user_id)
+    lines = ["📊 <b>Итоги недели по привычкам</b>", ""]
+    if not habits_list:
+        lines.append("Привычек пока нет — самое время добавить первую!")
+        return "\n".join(lines)
+
+    for habit in habits_list:
+        data = await habits.heatmap(user_id, habit["id"], month)
+        streak = await habits.compute_streak(user_id, habit)
+        lines.append(
+            f"{habit['icon']} <b>{habit['title']}</b>: "
+            f"{data['done']}/{data['scheduled']} ({data['percent']}%), 🔥{streak}"
+        )
+    return "\n".join(lines)

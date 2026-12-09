@@ -1,0 +1,352 @@
+"""Подключение к SQLite (WAL), инициализация схемы, миграции и seed категорий."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable, Sequence
+
+import aiosqlite
+
+from core.config import get_settings
+from core.logging import get_logger
+
+logger = get_logger(__name__)
+
+CURRENT_SCHEMA_VERSION = 1
+
+
+def utcnow_iso() -> str:
+    """Текущее время в UTC в ISO-формате (для хранения в БД)."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+# --------------------------- Схема БД ---------------------------
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS schema_version (
+    version INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    user_id        INTEGER PRIMARY KEY,
+    username       TEXT,
+    monthly_budget INTEGER NOT NULL DEFAULT 0,
+    timezone       TEXT NOT NULL DEFAULT 'Asia/Krasnoyarsk',
+    morning_time   TEXT NOT NULL DEFAULT '10:00',
+    evening_time   TEXT NOT NULL DEFAULT '23:00',
+    created_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER NOT NULL,
+    name          TEXT NOT NULL,
+    icon          TEXT NOT NULL DEFAULT '',
+    type          TEXT NOT NULL DEFAULT 'expense',
+    monthly_limit INTEGER,
+    keywords      TEXT NOT NULL DEFAULT '',
+    is_archived   INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL,
+    category_id  INTEGER,
+    type         TEXT NOT NULL,
+    amount       INTEGER NOT NULL,
+    comment      TEXT NOT NULL DEFAULT '',
+    receipt_data TEXT,
+    is_deleted   INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(user_id),
+    FOREIGN KEY (category_id) REFERENCES categories(id)
+);
+
+CREATE TABLE IF NOT EXISTS recurring_payments (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id           INTEGER NOT NULL,
+    title             TEXT NOT NULL,
+    amount            INTEGER NOT NULL,
+    category_id       INTEGER,
+    day_of_month      INTEGER NOT NULL DEFAULT 1,
+    remind_days_before INTEGER NOT NULL DEFAULT 2,
+    last_paid_month   TEXT,
+    is_active         INTEGER NOT NULL DEFAULT 1,
+    type              TEXT NOT NULL DEFAULT 'expense',
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+
+CREATE TABLE IF NOT EXISTS habits (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id        INTEGER NOT NULL,
+    title          TEXT NOT NULL,
+    icon           TEXT NOT NULL DEFAULT '',
+    habit_type     TEXT NOT NULL DEFAULT 'boolean',
+    target_value   INTEGER NOT NULL DEFAULT 1,
+    step_value     INTEGER NOT NULL DEFAULT 1,
+    min_value      INTEGER NOT NULL DEFAULT 0,
+    unit           TEXT NOT NULL DEFAULT '',
+    schedule_type  TEXT NOT NULL DEFAULT 'daily',
+    schedule_value TEXT NOT NULL DEFAULT '[]',
+    remind_times   TEXT NOT NULL DEFAULT '[]',
+    is_archived    INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+
+CREATE TABLE IF NOT EXISTS habit_logs (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    habit_id INTEGER NOT NULL,
+    user_id  INTEGER NOT NULL,
+    log_date TEXT NOT NULL,
+    value    INTEGER NOT NULL DEFAULT 0,
+    status   TEXT NOT NULL DEFAULT 'done',
+    note     TEXT NOT NULL DEFAULT '',
+    UNIQUE (habit_id, log_date),
+    FOREIGN KEY (habit_id) REFERENCES habits(id)
+);
+
+CREATE TABLE IF NOT EXISTS quick_templates (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    title       TEXT NOT NULL,
+    amount      INTEGER NOT NULL,
+    category_id INTEGER,
+    icon        TEXT NOT NULL DEFAULT '',
+    sort        INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+
+CREATE TABLE IF NOT EXISTS routines (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    title   TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+
+CREATE TABLE IF NOT EXISTS routine_items (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    routine_id INTEGER NOT NULL,
+    habit_id   INTEGER NOT NULL,
+    sort       INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (routine_id) REFERENCES routines(id),
+    FOREIGN KEY (habit_id) REFERENCES habits(id)
+);
+
+CREATE TABLE IF NOT EXISTS notification_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    key        TEXT NOT NULL,
+    period     TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, key, period)
+);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_user_created ON transactions(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_transactions_user_deleted ON transactions(user_id, is_deleted);
+CREATE INDEX IF NOT EXISTS idx_habit_logs_user_date ON habit_logs(user_id, log_date);
+CREATE INDEX IF NOT EXISTS idx_categories_user ON categories(user_id, type);
+CREATE INDEX IF NOT EXISTS idx_notification_log_lookup ON notification_log(user_id, key, period);
+"""
+
+
+# --------------------------- Seed категорий ---------------------------
+
+# (name, icon, type, keywords)
+DEFAULT_CATEGORIES: list[tuple[str, str, str, str]] = [
+    ("Еда", "🍔", "expense", "еда,кофе,обед,продукты,кафе,ресторан,завтрак,ужин"),
+    ("Транспорт", "🚕", "expense", "такси,метро,автобус,бензин,заправка,проезд"),
+    ("Дом", "🏠", "expense", "аренда,коммуналка,ремонт,жкх,квартира,дом"),
+    ("Покупки", "🛒", "expense", "покупки,одежда,техника,маркетплейс"),
+    ("Здоровье", "💊", "expense", "аптека,врач,лекарства,клиника,здоровье"),
+    ("Развлечения", "🎬", "expense", "кино,игры,развлечения,бар,подписка на фильмы"),
+    ("Подписки", "📱", "expense", "подписка,сервис,интернет,связь"),
+    ("Прочее", "📦", "expense", ""),
+    ("Зарплата", "💰", "income", "зарплата,аванс,премия,зп"),
+    ("Прочий доход", "🎁", "income", ""),
+]
+
+
+class Database:
+    """Обёртка над aiosqlite с единым соединением, WAL и busy_timeout."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._conn: aiosqlite.Connection | None = None
+        self._lock = asyncio.Lock()
+
+    @property
+    def conn(self) -> aiosqlite.Connection:
+        if self._conn is None:
+            raise RuntimeError("Database is not connected. Call connect() first.")
+        return self._conn
+
+    async def connect(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = await aiosqlite.connect(self.path)
+        self._conn.row_factory = aiosqlite.Row
+        await self._conn.execute("PRAGMA journal_mode=WAL;")
+        await self._conn.execute("PRAGMA busy_timeout=5000;")
+        await self._conn.execute("PRAGMA foreign_keys=ON;")
+        await self._conn.commit()
+        logger.info("SQLite подключён: %s", self.path)
+
+    async def close(self) -> None:
+        if self._conn is not None:
+            await self._conn.close()
+            self._conn = None
+
+    # --------------------------- Низкоуровневые операции ---------------------------
+
+    async def execute(self, sql: str, params: Sequence[Any] = ()) -> None:
+        async with self._lock:
+            await self.conn.execute(sql, params)
+            await self.conn.commit()
+
+    async def execute_returning_id(self, sql: str, params: Sequence[Any] = ()) -> int:
+        async with self._lock:
+            cursor = await self.conn.execute(sql, params)
+            await self.conn.commit()
+            return int(cursor.lastrowid or 0)
+
+    async def executemany(self, sql: str, seq: Iterable[Sequence[Any]]) -> None:
+        async with self._lock:
+            await self.conn.executemany(sql, seq)
+            await self.conn.commit()
+
+    async def fetchall(self, sql: str, params: Sequence[Any] = ()) -> list[aiosqlite.Row]:
+        async with self._lock:
+            cursor = await self.conn.execute(sql, params)
+            rows = await cursor.fetchall()
+            await cursor.close()
+            return list(rows)
+
+    async def fetchone(self, sql: str, params: Sequence[Any] = ()) -> aiosqlite.Row | None:
+        async with self._lock:
+            cursor = await self.conn.execute(sql, params)
+            row = await cursor.fetchone()
+            await cursor.close()
+            return row
+
+    # --------------------------- Инициализация и миграции ---------------------------
+
+    async def init(self) -> None:
+        """Создать схему, применить миграции и установить версию."""
+        async with self._lock:
+            await self.conn.executescript(SCHEMA_SQL)
+            await self.conn.commit()
+        await self._run_migrations()
+
+    async def _current_version(self) -> int:
+        row = await self.fetchone("SELECT version FROM schema_version LIMIT 1")
+        return int(row["version"]) if row else 0
+
+    async def _set_version(self, version: int) -> None:
+        await self.execute("DELETE FROM schema_version")
+        await self.execute("INSERT INTO schema_version (version) VALUES (?)", (version,))
+
+    async def _run_migrations(self) -> None:
+        version = await self._current_version()
+        if version >= CURRENT_SCHEMA_VERSION:
+            return
+        # Миграции применяются по возрастанию. Для v1 схема уже создана SCHEMA_SQL.
+        migrations = {
+            # 1: lambda db: ...,
+        }
+        for target in range(version + 1, CURRENT_SCHEMA_VERSION + 1):
+            migration = migrations.get(target)
+            if migration is not None:
+                await migration(self)
+            logger.info("Применена миграция схемы → v%s", target)
+        await self._set_version(CURRENT_SCHEMA_VERSION)
+
+    # --------------------------- Пользователи и seed ---------------------------
+
+    async def ensure_user(
+        self,
+        user_id: int,
+        username: str | None = None,
+        timezone_name: str | None = None,
+        morning_time: str | None = None,
+        evening_time: str | None = None,
+    ) -> aiosqlite.Row:
+        """Создать пользователя при первом обращении (с seed категорий) или обновить username."""
+        settings = get_settings()
+        row = await self.fetchone("SELECT * FROM users WHERE user_id = ?", (user_id,))
+        if row is None:
+            await self.execute(
+                """
+                INSERT INTO users (user_id, username, monthly_budget, timezone,
+                                   morning_time, evening_time, created_at)
+                VALUES (?, ?, 0, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    username,
+                    timezone_name or settings.timezone,
+                    morning_time or settings.morning_time,
+                    evening_time or settings.evening_time,
+                    utcnow_iso(),
+                ),
+            )
+            await self.seed_categories(user_id)
+            logger.info("Создан пользователь %s", user_id)
+            row = await self.fetchone("SELECT * FROM users WHERE user_id = ?", (user_id,))
+        elif username and row["username"] != username:
+            await self.execute(
+                "UPDATE users SET username = ? WHERE user_id = ?", (username, user_id)
+            )
+            row = await self.fetchone("SELECT * FROM users WHERE user_id = ?", (user_id,))
+        assert row is not None
+        return row
+
+    async def seed_categories(self, user_id: int) -> None:
+        """Засеять стартовый набор категорий для пользователя."""
+        rows = [(user_id, name, icon, ctype, keywords) for name, icon, ctype, keywords in DEFAULT_CATEGORIES]
+        await self.executemany(
+            "INSERT INTO categories (user_id, name, icon, type, keywords) VALUES (?, ?, ?, ?, ?)",
+            rows,
+        )
+
+    async def all_users(self) -> list[aiosqlite.Row]:
+        return await self.fetchall("SELECT * FROM users")
+
+    # --------------------------- Идемпотентность уведомлений ---------------------------
+
+    async def was_notified(self, user_id: int, key: str, period: str) -> bool:
+        row = await self.fetchone(
+            "SELECT 1 FROM notification_log WHERE user_id = ? AND key = ? AND period = ?",
+            (user_id, key, period),
+        )
+        return row is not None
+
+    async def mark_notified(self, user_id: int, key: str, period: str) -> bool:
+        """Записать факт уведомления. Возвращает True, если записи ещё не было."""
+        async with self._lock:
+            cursor = await self.conn.execute(
+                "INSERT OR IGNORE INTO notification_log (user_id, key, period, created_at) VALUES (?, ?, ?, ?)",
+                (user_id, key, period, utcnow_iso()),
+            )
+            await self.conn.commit()
+            return cursor.rowcount > 0
+
+
+_db: Database | None = None
+
+
+def get_db() -> Database:
+    """Синглтон БД (создаётся лениво из настроек)."""
+    global _db
+    if _db is None:
+        _db = Database(get_settings().db_path)
+    return _db
+
+
+async def init_database() -> Database:
+    """Подключиться и инициализировать схему (вызывается на старте приложения)."""
+    db = get_db()
+    await db.connect()
+    await db.init()
+    return db

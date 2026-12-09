@@ -1,0 +1,585 @@
+"""Доменный модуль финансов LOPS.
+
+Парсинг быстрых сообщений, CRUD транзакций и категорий, лимиты-конверты,
+умный дневной бюджет, регулярные платежи/доходы, аналитика (прогноз, тренд),
+быстрые шаблоны и экспорт отчёта в Excel.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+from openpyxl import Workbook
+from openpyxl.styles import Font
+
+from core.database import get_db, utcnow_iso
+from core.logging import get_logger
+from core.timeutil import days_in_month, local_now, month_bounds_utc, parse_month
+
+logger = get_logger(__name__)
+
+EXPENSE = "expense"
+INCOME = "income"
+
+FALLBACK_EXPENSE = "Прочее"
+FALLBACK_INCOME = "Прочий доход"
+
+CATEGORY_FIELDS = {"name", "icon", "type", "monthly_limit", "keywords", "is_archived"}
+RECURRING_FIELDS = {"title", "amount", "category_id", "day_of_month", "remind_days_before", "is_active", "type"}
+
+
+@dataclass
+class ParsedTransaction:
+    """Результат парсинга текстового сообщения."""
+
+    type: str
+    amount_cents: int
+    comment: str = ""
+
+
+_AMOUNT_RE = re.compile(
+    r"^(?P<sign>[+-])?\s*(?P<amount>\d[\d\s_]*(?:[.,]\d{1,2})?)\s*(?P<comment>.*)$"
+)
+
+
+def parse_transaction(text: str) -> ParsedTransaction | None:
+    """Разобрать строку вида '350 кофе' / '+50000 аванс'. Возвращает None при неудаче."""
+    text = (text or "").strip()
+    if not text:
+        return None
+
+    match = _AMOUNT_RE.match(text)
+    if not match:
+        return None
+
+    sign = match.group("sign")
+    raw_amount = match.group("amount").replace(" ", "").replace("_", "").replace(",", ".")
+    try:
+        amount = Decimal(raw_amount)
+    except InvalidOperation:
+        return None
+    if amount <= 0:
+        return None
+
+    cents = int((amount * 100).to_integral_value(rounding=ROUND_HALF_UP))
+    tx_type = INCOME if sign == "+" else EXPENSE
+    comment = match.group("comment").strip()
+    return ParsedTransaction(type=tx_type, amount_cents=cents, comment=comment)
+
+
+def format_money(cents: int) -> str:
+    """Форматировать копейки в строку вида '1 500.50 ₽'."""
+    rubles = cents / 100
+    return f"{rubles:,.2f}".replace(",", " ").replace(".", ",") + " ₽"
+
+
+# --------------------------- Категории ---------------------------
+
+
+async def get_categories(user_id: int, type: str | None = None, include_archived: bool = False) -> list[dict]:
+    db = get_db()
+    sql = "SELECT * FROM categories WHERE user_id = ?"
+    params: list = [user_id]
+    if type:
+        sql += " AND type = ?"
+        params.append(type)
+    if not include_archived:
+        sql += " AND is_archived = 0"
+    sql += " ORDER BY id"
+    rows = await db.fetchall(sql, params)
+    return [dict(row) for row in rows]
+
+
+async def get_category(user_id: int, category_id: int) -> dict | None:
+    db = get_db()
+    row = await db.fetchone(
+        "SELECT * FROM categories WHERE id = ? AND user_id = ?", (category_id, user_id)
+    )
+    return dict(row) if row else None
+
+
+async def create_category(
+    user_id: int,
+    name: str,
+    type: str = EXPENSE,
+    icon: str = "",
+    monthly_limit: int | None = None,
+    keywords: str = "",
+) -> int:
+    db = get_db()
+    return await db.execute_returning_id(
+        "INSERT INTO categories (user_id, name, icon, type, monthly_limit, keywords) VALUES (?, ?, ?, ?, ?, ?)",
+        (user_id, name, icon, type, monthly_limit, keywords),
+    )
+
+
+async def update_category(user_id: int, category_id: int, **fields) -> None:
+    data = {k: v for k, v in fields.items() if k in CATEGORY_FIELDS}
+    if not data:
+        return
+    assignments = ", ".join(f"{key} = ?" for key in data)
+    params = list(data.values()) + [category_id, user_id]
+    await get_db().execute(
+        f"UPDATE categories SET {assignments} WHERE id = ? AND user_id = ?", params
+    )
+
+
+async def archive_category(user_id: int, category_id: int) -> None:
+    await update_category(user_id, category_id, is_archived=1)
+
+
+async def resolve_category(user_id: int, comment: str, type: str) -> int | None:
+    """Определить категорию по ключевым словам; fallback — системная категория."""
+    categories = await get_categories(user_id, type=type)
+    text = (comment or "").lower()
+    for category in categories:
+        for keyword in (category["keywords"] or "").split(","):
+            keyword = keyword.strip().lower()
+            if keyword and keyword in text:
+                return int(category["id"])
+    fallback_name = FALLBACK_INCOME if type == INCOME else FALLBACK_EXPENSE
+    for category in categories:
+        if category["name"] == fallback_name:
+            return int(category["id"])
+    return int(categories[0]["id"]) if categories else None
+
+
+# --------------------------- Транзакции ---------------------------
+
+
+async def add_transaction(
+    user_id: int,
+    type: str,
+    amount_cents: int,
+    category_id: int | None,
+    comment: str = "",
+    receipt_data: str | None = None,
+) -> int:
+    db = get_db()
+    return await db.execute_returning_id(
+        """
+        INSERT INTO transactions (user_id, category_id, type, amount, comment, receipt_data, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (user_id, category_id, type, amount_cents, comment, receipt_data, utcnow_iso()),
+    )
+
+
+async def get_transaction(user_id: int, transaction_id: int) -> dict | None:
+    db = get_db()
+    row = await db.fetchone(
+        "SELECT * FROM transactions WHERE id = ? AND user_id = ?", (transaction_id, user_id)
+    )
+    return dict(row) if row else None
+
+
+async def soft_delete_transaction(user_id: int, transaction_id: int) -> bool:
+    db = get_db()
+    row = await db.fetchone(
+        "SELECT id FROM transactions WHERE id = ? AND user_id = ? AND is_deleted = 0",
+        (transaction_id, user_id),
+    )
+    if not row:
+        return False
+    await db.execute(
+        "UPDATE transactions SET is_deleted = 1 WHERE id = ? AND user_id = ?",
+        (transaction_id, user_id),
+    )
+    return True
+
+
+async def repeat_transaction(user_id: int, transaction_id: int) -> int | None:
+    """Создать копию операции в текущую дату."""
+    original = await get_transaction(user_id, transaction_id)
+    if not original or original["is_deleted"]:
+        return None
+    return await add_transaction(
+        user_id,
+        original["type"],
+        int(original["amount"]),
+        original["category_id"],
+        original["comment"] or "",
+    )
+
+
+async def _month_range(user_id: int, month: str | None) -> tuple[str, str, str]:
+    """Вернуть (tz, start_utc, end_utc) для месяца пользователя."""
+    db = get_db()
+    row = await db.fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))
+    tz_name = row["timezone"] if row else "Asia/Krasnoyarsk"
+    year, mon = parse_month(month, tz_name)
+    start, end = month_bounds_utc(tz_name, year, mon)
+    return tz_name, start, end
+
+
+async def list_transactions(
+    user_id: int,
+    month: str | None = None,
+    category_id: int | None = None,
+    type: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> list[dict]:
+    db = get_db()
+    sql = (
+        "SELECT t.*, c.name AS category_name, c.icon AS category_icon "
+        "FROM transactions t LEFT JOIN categories c ON t.category_id = c.id "
+        "WHERE t.user_id = ? AND t.is_deleted = 0"
+    )
+    params: list = [user_id]
+    if month:
+        _, start, end = await _month_range(user_id, month)
+        sql += " AND t.created_at >= ? AND t.created_at < ?"
+        params += [start, end]
+    if category_id:
+        sql += " AND t.category_id = ?"
+        params.append(category_id)
+    if type:
+        sql += " AND t.type = ?"
+        params.append(type)
+    sql += " ORDER BY t.created_at DESC LIMIT ? OFFSET ?"
+    params += [limit, offset]
+    rows = await db.fetchall(sql, params)
+    return [dict(row) for row in rows]
+
+
+# --------------------------- Аналитика ---------------------------
+
+
+async def month_totals(user_id: int, month: str | None = None) -> dict:
+    """Итоги за месяц: доход, расход, баланс."""
+    db = get_db()
+    _, start, end = await _month_range(user_id, month)
+    rows = await db.fetchall(
+        """
+        SELECT type, SUM(amount) AS total FROM transactions
+        WHERE user_id = ? AND is_deleted = 0 AND created_at >= ? AND created_at < ?
+        GROUP BY type
+        """,
+        (user_id, start, end),
+    )
+    income = expense = 0
+    for row in rows:
+        if row["type"] == INCOME:
+            income = int(row["total"] or 0)
+        else:
+            expense = int(row["total"] or 0)
+    return {"income": income, "expense": expense, "balance": income - expense}
+
+
+async def spending_by_category(user_id: int, month: str | None = None) -> list[dict]:
+    """Расходы по категориям за месяц (для кольцевой диаграммы)."""
+    db = get_db()
+    _, start, end = await _month_range(user_id, month)
+    rows = await db.fetchall(
+        """
+        SELECT c.id AS category_id, c.name, c.icon, SUM(t.amount) AS total
+        FROM transactions t LEFT JOIN categories c ON t.category_id = c.id
+        WHERE t.user_id = ? AND t.is_deleted = 0 AND t.type = 'expense'
+          AND t.created_at >= ? AND t.created_at < ?
+        GROUP BY t.category_id ORDER BY total DESC
+        """,
+        (user_id, start, end),
+    )
+    total = sum(int(row["total"] or 0) for row in rows) or 1
+    result = []
+    for row in rows:
+        amount = int(row["total"] or 0)
+        result.append(
+            {
+                "category_id": row["category_id"],
+                "name": row["name"] or "Без категории",
+                "icon": row["icon"] or "❔",
+                "amount": amount,
+                "share": round(amount / total * 100, 1),
+            }
+        )
+    return result
+
+
+async def check_limits(user_id: int, month: str | None = None) -> list[dict]:
+    """Прогресс по лимитам-конвертам (для алертов 80/100 и UI)."""
+    db = get_db()
+    _, start, end = await _month_range(user_id, month)
+    categories = await db.fetchall(
+        "SELECT id, name, icon, monthly_limit FROM categories "
+        "WHERE user_id = ? AND type = 'expense' AND monthly_limit IS NOT NULL AND is_archived = 0",
+        (user_id,),
+    )
+    result = []
+    for category in categories:
+        spent_row = await db.fetchone(
+            """
+            SELECT COALESCE(SUM(amount), 0) AS total FROM transactions
+            WHERE user_id = ? AND category_id = ? AND is_deleted = 0 AND type = 'expense'
+              AND created_at >= ? AND created_at < ?
+            """,
+            (user_id, category["id"], start, end),
+        )
+        spent = int(spent_row["total"] or 0) if spent_row else 0
+        limit = int(category["monthly_limit"] or 0)
+        percent = round(spent / limit * 100) if limit else 0
+        result.append(
+            {
+                "category_id": category["id"],
+                "name": category["name"],
+                "icon": category["icon"],
+                "limit": limit,
+                "spent": spent,
+                "remaining": max(limit - spent, 0),
+                "percent": percent,
+            }
+        )
+    return result
+
+
+async def daily_budget(user_id: int, month: str | None = None) -> dict:
+    """Умный дневной лимит: остаток месячного бюджета / оставшиеся дни."""
+    db = get_db()
+    row = await db.fetchone("SELECT timezone, monthly_budget FROM users WHERE user_id = ?", (user_id,))
+    tz_name = row["timezone"] if row else "Asia/Krasnoyarsk"
+    budget = int(row["monthly_budget"] or 0) if row else 0
+
+    now = local_now(tz_name)
+    year, mon = parse_month(month, tz_name)
+    total_days = days_in_month(year, mon)
+    if month and (year, mon) != (now.year, now.month):
+        days_left = total_days
+    else:
+        days_left = total_days - now.day + 1
+
+    totals = await month_totals(user_id, month)
+    remaining = budget - totals["expense"]
+    per_day = max(remaining, 0) // max(days_left, 1)
+    return {
+        "budget": budget,
+        "spent": totals["expense"],
+        "remaining": remaining,
+        "days_left": max(days_left, 1),
+        "per_day": per_day,
+        "percent": round(totals["expense"] / budget * 100) if budget else 0,
+    }
+
+
+async def forecast(user_id: int, month: str | None = None) -> dict:
+    """Прогноз трат до конца месяца (burn rate)."""
+    db = get_db()
+    row = await db.fetchone("SELECT timezone, monthly_budget FROM users WHERE user_id = ?", (user_id,))
+    tz_name = row["timezone"] if row else "Asia/Krasnoyarsk"
+    budget = int(row["monthly_budget"] or 0) if row else 0
+
+    now = local_now(tz_name)
+    year, mon = parse_month(month, tz_name)
+    total_days = days_in_month(year, mon)
+    is_current = (not month) or (year, mon) == (now.year, now.month)
+    elapsed = now.day if is_current else total_days
+
+    totals = await month_totals(user_id, month)
+    spent = totals["expense"]
+    projected = int(spent / elapsed * total_days) if elapsed else spent
+    return {
+        "spent": spent,
+        "projected": projected,
+        "budget": budget,
+        "over_budget": projected > budget if budget else False,
+        "delta": projected - budget,
+    }
+
+
+async def trend(user_id: int, months: int = 6) -> list[dict]:
+    """Тренд доходов/расходов за последние N месяцев."""
+    db = get_db()
+    row = await db.fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))
+    tz_name = row["timezone"] if row else "Asia/Krasnoyarsk"
+    now = local_now(tz_name)
+
+    result = []
+    year, mon = now.year, now.month
+    for _ in range(months):
+        month_str = f"{year:04d}-{mon:02d}"
+        totals = await month_totals(user_id, month_str)
+        result.append({"month": month_str, **totals})
+        mon -= 1
+        if mon == 0:
+            mon = 12
+            year -= 1
+    result.reverse()
+    return result
+
+
+async def set_monthly_budget(user_id: int, amount_cents: int) -> None:
+    await get_db().execute(
+        "UPDATE users SET monthly_budget = ? WHERE user_id = ?", (amount_cents, user_id)
+    )
+
+
+# --------------------------- Быстрые шаблоны ---------------------------
+
+
+async def get_templates(user_id: int) -> list[dict]:
+    rows = await get_db().fetchall(
+        "SELECT * FROM quick_templates WHERE user_id = ? ORDER BY sort, id", (user_id,)
+    )
+    return [dict(row) for row in rows]
+
+
+async def create_template(
+    user_id: int, title: str, amount_cents: int, category_id: int | None = None, icon: str = ""
+) -> int:
+    return await get_db().execute_returning_id(
+        "INSERT INTO quick_templates (user_id, title, amount, category_id, icon) VALUES (?, ?, ?, ?, ?)",
+        (user_id, title, amount_cents, category_id, icon),
+    )
+
+
+async def delete_template(user_id: int, template_id: int) -> None:
+    await get_db().execute(
+        "DELETE FROM quick_templates WHERE id = ? AND user_id = ?", (template_id, user_id)
+    )
+
+
+# --------------------------- Регулярные платежи ---------------------------
+
+
+async def get_recurring(user_id: int, active_only: bool = True) -> list[dict]:
+    sql = "SELECT * FROM recurring_payments WHERE user_id = ?"
+    if active_only:
+        sql += " AND is_active = 1"
+    sql += " ORDER BY day_of_month"
+    rows = await get_db().fetchall(sql, (user_id,))
+    return [dict(row) for row in rows]
+
+
+async def create_recurring(
+    user_id: int,
+    title: str,
+    amount_cents: int,
+    category_id: int | None,
+    day_of_month: int,
+    remind_days_before: int = 2,
+    type: str = EXPENSE,
+) -> int:
+    return await get_db().execute_returning_id(
+        """
+        INSERT INTO recurring_payments (user_id, title, amount, category_id, day_of_month, remind_days_before, type)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (user_id, title, amount_cents, category_id, day_of_month, remind_days_before, type),
+    )
+
+
+async def update_recurring(user_id: int, recurring_id: int, **fields) -> None:
+    data = {k: v for k, v in fields.items() if k in RECURRING_FIELDS}
+    if not data:
+        return
+    assignments = ", ".join(f"{key} = ?" for key in data)
+    params = list(data.values()) + [recurring_id, user_id]
+    await get_db().execute(
+        f"UPDATE recurring_payments SET {assignments} WHERE id = ? AND user_id = ?", params
+    )
+
+
+async def delete_recurring(user_id: int, recurring_id: int) -> None:
+    await get_db().execute(
+        "DELETE FROM recurring_payments WHERE id = ? AND user_id = ?", (recurring_id, user_id)
+    )
+
+
+def _due_day(day_of_month: int, year: int, month: int) -> int:
+    """Скорректировать день платежа под длину месяца (31 → последний день)."""
+    return min(day_of_month, days_in_month(year, month))
+
+
+async def upcoming_recurring(user_id: int, days: int = 3) -> list[dict]:
+    """Ближайшие регулярные платежи (в пределах N дней)."""
+    db = get_db()
+    row = await db.fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))
+    tz_name = row["timezone"] if row else "Asia/Krasnoyarsk"
+    now = local_now(tz_name)
+
+    current_month = f"{now.year:04d}-{now.month:02d}"
+    items = await get_recurring(user_id, active_only=True)
+    result = []
+    for item in items:
+        if item["last_paid_month"] == current_month:
+            continue
+        due = _due_day(int(item["day_of_month"]), now.year, now.month)
+        delta = due - now.day
+        if 0 <= delta <= days:
+            result.append({**item, "days_left": delta, "due_day": due})
+    result.sort(key=lambda x: x["days_left"])
+    return result
+
+
+async def mark_recurring_paid(user_id: int, recurring_id: int) -> int | None:
+    """Отметить платёж оплаченным: создать транзакцию и обновить last_paid_month."""
+    db = get_db()
+    row = await db.fetchone(
+        "SELECT * FROM recurring_payments WHERE id = ? AND user_id = ?", (recurring_id, user_id)
+    )
+    if not row:
+        return None
+    item = dict(row)
+    user_row = await db.fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))
+    tz_name = user_row["timezone"] if user_row else "Asia/Krasnoyarsk"
+    current_month = local_now(tz_name).strftime("%Y-%m")
+    transaction_id = await add_transaction(
+        user_id, item["type"], int(item["amount"]), item["category_id"], item["title"]
+    )
+    await db.execute(
+        "UPDATE recurring_payments SET last_paid_month = ? WHERE id = ? AND user_id = ?",
+        (current_month, recurring_id, user_id),
+    )
+    return transaction_id
+
+
+# --------------------------- Excel-экспорт ---------------------------
+
+
+async def build_month_xlsx(user_id: int, month: str | None = None) -> bytes:
+    """Собрать отчёт за месяц в .xlsx (листы «Операции» и «Сводка»)."""
+    tz_name, _, _ = await _month_range(user_id, month)
+    year, mon = parse_month(month, tz_name)
+    period = f"{year:04d}-{mon:02d}"
+
+    transactions = await list_transactions(user_id, month=period, limit=10000)
+    by_category = await spending_by_category(user_id, period)
+    totals = await month_totals(user_id, period)
+
+    workbook = Workbook()
+    bold = Font(bold=True)
+
+    sheet = workbook.active
+    sheet.title = "Операции"
+    sheet.append(["Дата", "Тип", "Категория", "Сумма, ₽", "Комментарий"])
+    for cell in sheet[1]:
+        cell.font = bold
+    for tx in transactions:
+        sheet.append(
+            [
+                tx["created_at"],
+                "Доход" if tx["type"] == INCOME else "Расход",
+                tx.get("category_name") or "—",
+                int(tx["amount"]) / 100,
+                tx.get("comment") or "",
+            ]
+        )
+
+    summary = workbook.create_sheet("Сводка")
+    summary.append(["Категория", "Потрачено, ₽", "Доля, %"])
+    for cell in summary[1]:
+        cell.font = bold
+    for item in by_category:
+        summary.append([item["name"], item["amount"] / 100, item["share"]])
+    summary.append([])
+    summary.append(["Итого доход, ₽", totals["income"] / 100])
+    summary.append(["Итого расход, ₽", totals["expense"] / 100])
+    summary.append(["Баланс, ₽", totals["balance"] / 100])
+
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()

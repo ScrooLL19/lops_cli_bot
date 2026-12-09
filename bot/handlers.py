@@ -41,19 +41,17 @@ async def _ensure_user(message: Message) -> None:
 
 
 async def _maybe_alert_limits(user_id: int, message: Message) -> None:
-    """Отправить алерты по лимитам 80/100 (идемпотентно)."""
+    """Отправить алерты 80/100 по бюджету и лимитам категорий (идемпотентно)."""
     from core.timeutil import local_now
 
     user = await get_db().fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))
     tz_name = user["timezone"] if user else "Asia/Krasnoyarsk"
     period = local_now(tz_name).strftime("%Y-%m")
 
-    for alert in await finance.check_limits(user_id):
-        for threshold in (80, 100):
-            if alert["percent"] >= threshold:
-                key = f"limit:{alert['category_id']}:{threshold}"
-                if await get_db().mark_notified(user_id, key, period):
-                    await message.answer(notifications.format_limit_alert(alert, threshold))
+    async def _send(text: str) -> None:
+        await message.answer(text)
+
+    await notifications.dispatch_alerts(user_id, period, _send)
 
 
 @router.message(CommandStart())

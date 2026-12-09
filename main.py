@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from api import routes_finance, routes_habits, routes_settings, routes_system
 from bot import handlers
+from core import runtime
 from core.config import BASE_DIR, get_settings
 from core.database import init_database
 from core.logging import get_logger, setup_logging
@@ -57,17 +58,19 @@ async def main() -> None:
         token=settings.bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
+    runtime.set_bot(bot)  # доступ к боту из REST-роутов (напр. отправка отчёта в чат)
     dispatcher = Dispatcher()
     dispatcher.include_router(handlers.router)
 
     # Кнопка меню (слева от поля ввода) открывает Mini App.
+    # Telegram не поддерживает картинку-иконку у кнопки меню — используем эмодзи в тексте.
     if settings.webapp_url.startswith("https://"):
         try:
             from aiogram.types import MenuButtonWebApp, WebAppInfo
 
             await bot.set_chat_menu_button(
                 menu_button=MenuButtonWebApp(
-                    text="Дашборд", web_app=WebAppInfo(url=settings.webapp_url)
+                    text="📊 Дашборд", web_app=WebAppInfo(url=settings.webapp_url)
                 )
             )
             logger.info("Кнопка меню установлена: %s", settings.webapp_url)

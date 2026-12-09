@@ -29,6 +29,10 @@ HELP_TEXT = (
     "📷 Пришлите фото чека или еды — распознаю и запишу автоматически.\n\n"
     "Команды:\n"
     "/today — сводка на сегодня\n"
+    "/balance — баланс за месяц\n"
+    "/stats — статистика за месяц\n"
+    "/food — КБЖУ за сегодня\n"
+    "/water — вода за сегодня (/water 250 — добавить)\n"
     "/debts — долги\n"
     "/report — отчёт за месяц в Excel\n"
     "/help — эта справка\n\n"
@@ -108,6 +112,103 @@ async def cmd_debts(message: Message) -> None:
         return
     await _ensure_user(message)
     await message.answer(_format_debts(await finance.get_debts(message.from_user.id)))
+
+
+@router.message(Command("balance"))
+async def cmd_balance(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await _ensure_user(message)
+    user_id = message.from_user.id
+    totals = await finance.month_totals(user_id)
+    lines = [
+        "💰 <b>Баланс за месяц</b>",
+        f"Доход: <b>{finance.format_money(totals['income'])}</b>",
+        f"Расход: <b>{finance.format_money(totals['expense'])}</b>",
+        f"Баланс: <b>{finance.format_money(totals['balance'])}</b>",
+    ]
+    row = await get_db().fetchone(
+        "SELECT monthly_budget FROM users WHERE user_id = ?", (user_id,)
+    )
+    if row and int(row["monthly_budget"] or 0) > 0:
+        left = int(row["monthly_budget"]) - totals["expense"]
+        lines.append(f"Остаток бюджета: <b>{finance.format_money(left)}</b>")
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("stats"))
+async def cmd_stats(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await _ensure_user(message)
+    user_id = message.from_user.id
+    totals = await finance.month_totals(user_id)
+    categories = await finance.spending_by_category(user_id)
+    fc = await finance.forecast(user_id)
+    lines = [
+        "📊 <b>Статистика за месяц</b>",
+        f"Расход: <b>{finance.format_money(totals['expense'])}</b> · "
+        f"Доход: <b>{finance.format_money(totals['income'])}</b>",
+    ]
+    if categories:
+        lines.append("")
+        lines.append("<b>Топ категорий:</b>")
+        for category in categories[:3]:
+            lines.append(
+                f"{html.escape(category['icon'])} {html.escape(category['name'])} — "
+                f"{finance.format_money(category['amount'])} ({category['share']}%)"
+            )
+    lines.append("")
+    lines.append(f"Прогноз до конца месяца: <b>{finance.format_money(fc['projected'])}</b>")
+    if fc["budget"]:
+        over = fc["projected"] > fc["budget"]
+        lines.append(
+            f"{'⚠️ Перерасход' if over else '✅ В бюджете'}: "
+            f"{finance.format_money(abs(fc['delta']))}"
+        )
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("food"))
+async def cmd_food(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await _ensure_user(message)
+    summary = await nutrition.day_summary(message.from_user.id)
+    totals, targets = summary["totals"], summary["targets"]
+
+    def part(value: float, target: float, unit: str) -> str:
+        return f"{round(value)} / {round(target)} {unit}" if target else f"{round(value)} {unit}"
+
+    lines = [
+        "🍽 <b>КБЖУ за сегодня</b>",
+        f"🔥 {part(totals['calories'], targets['calories'], 'ккал')}",
+        f"🥩 Б {part(totals['protein'], targets['protein'], 'г')}",
+        f"🧈 Ж {part(totals['fat'], targets['fat'], 'г')}",
+        f"🍞 У {part(totals['carbs'], targets['carbs'], 'г')}",
+    ]
+    if summary["entries"]:
+        lines.append(f"Записей: {len(summary['entries'])}")
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("water"))
+async def cmd_water(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await _ensure_user(message)
+    user_id = message.from_user.id
+    parts = (message.text or "").split(maxsplit=1)
+    prefix = ""
+    if len(parts) > 1 and parts[1].strip().isdigit():
+        amount = int(parts[1].strip())
+        if amount > 0:
+            await nutrition.add_water(user_id, amount)
+            prefix = f"💧 Добавлено {amount} мл\n"
+    water = await nutrition.water_summary(user_id)
+    await message.answer(
+        f"{prefix}💧 Вода: <b>{water['total_ml']}</b> / {water['target_ml']} мл ({water['percent']}%)"
+    )
 
 
 def _format_debts(debts: list[dict]) -> str:

@@ -624,6 +624,42 @@ async function renderSettings() {
 
 /* --------------------------- Обработчики --------------------------- */
 
+async function openHabitTemplatesSheet() {
+  const templates = await api("/api/habits/templates");
+  $("#sheet-title").textContent = "Шаблоны привычек";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      ${templates.map((t, i) => `
+        <div class="list-item">
+          <div class="grow"><div class="title">${esc(t.icon)} ${esc(t.title)}</div>
+          <div class="sub">${t.habit_type === "counter"
+            ? `цель ${t.target_value} ${esc(t.unit || "")}`
+            : t.habit_type === "avoid" ? "негативная" : "отметка"}</div></div>
+          <button class="icon" data-tpl="${i}">➕</button>
+        </div>`).join("")}
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $$("#sheet-content [data-tpl]").forEach((b) => b.addEventListener("click", async () => {
+    const t = templates[Number(b.dataset.tpl)];
+    await api("/api/habits", {
+      method: "POST",
+      body: JSON.stringify({
+        title: t.title,
+        icon: t.icon,
+        habit_type: t.habit_type,
+        target_value: t.target_value || 1,
+        step_value: t.step_value || 1,
+        unit: t.unit || "",
+        schedule_type: t.schedule_type,
+        schedule_value: t.schedule_value || [0, 1, 2, 3, 4, 5, 6],
+      }),
+    });
+    haptic("medium"); toast("Привычка добавлена");
+    $("#sheet").classList.add("hidden");
+    await renderHabits();
+  }));
+}
+
 function openHabitActionsSheet(h) {
   $("#sheet-title").textContent = `${h.icon} ${h.title}`;
   const isAvoid = h.habit_type === "avoid";
@@ -1392,6 +1428,7 @@ async function openUsersManageSheet() {
 function setupHandlers() {
   $$(".tabbtn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   $("#add-habit-btn").addEventListener("click", () => openHabitSheet());
+  $("#habit-templates-btn").addEventListener("click", openHabitTemplatesSheet);
   $("#manage-recurring-btn").addEventListener("click", openRecurringManageSheet);
   $("#manage-categories-btn").addEventListener("click", openCategoriesSheet);
   $("#manage-templates-btn").addEventListener("click", openTemplatesManageSheet);

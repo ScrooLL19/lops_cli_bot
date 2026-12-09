@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from modules.media_stub import _extract_receipt_data, _parse_receipt_json, _to_float
 
 
@@ -57,3 +59,25 @@ def test_to_float_plain_and_invalid() -> None:
     assert _to_float("250.5") == 250.5
     assert _to_float(None) == 0.0
     assert _to_float("abc") == 0.0
+
+
+def test_extract_receipt_data_from_tool_calls() -> None:
+    message = {
+        "content": "",
+        "tool_calls": [
+            {
+                "function": {
+                    "name": "extract_receipt",
+                    "arguments": '{"total": 77, "items": [{"name": "Сыр", "price": 77}]}',
+                }
+            }
+        ],
+    }
+    data = _extract_receipt_data(message)
+    assert data["total"] == 77
+    assert data["items"][0]["name"] == "Сыр"
+
+
+def test_extract_receipt_data_empty_raises() -> None:
+    with pytest.raises(ValueError):
+        _extract_receipt_data({"content": ""})

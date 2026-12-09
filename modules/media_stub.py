@@ -120,6 +120,26 @@ def _extract_receipt_data(message: dict) -> dict:
     return _parse_receipt_json(message.get("content") or "")
 
 
+def _to_float(value: object) -> float:
+    """Привести значение к float, устойчиво к русскому формату.
+
+    Модель может вернуть число строкой: ``"1 234,56"``, ``"1234.56 ₽"``,
+    ``"1 234,56 руб."``. Нормализуем разделители и убираем символы валюты.
+    """
+    if isinstance(value, (int, float)):
+        return float(value)
+    if value is None:
+        return 0.0
+    text = str(value).strip()
+    for token in ("\u00a0", " ", "₽", "руб.", "руб", "р.", "RUB"):
+        text = text.replace(token, "")
+    text = text.replace(",", ".")
+    try:
+        return float(text)
+    except ValueError:
+        return 0.0
+
+
 class GigaChatVisionRecognizer:
     """Распознавание чека через GigaChat Vision (Сбер)."""
 
@@ -204,12 +224,12 @@ class GigaChatVisionRecognizer:
 
             data = _extract_receipt_data(message)
             items = [
-                ReceiptItem(name=str(item.get("name", "")), price=float(item.get("price", 0)))
+                ReceiptItem(name=str(item.get("name", "")), price=_to_float(item.get("price")))
                 for item in data.get("items", [])
             ]
             return ReceiptResult(
                 available=True,
-                total=float(data.get("total", 0)),
+                total=_to_float(data.get("total")),
                 items=items,
                 raw=json.dumps(data, ensure_ascii=False),
             )

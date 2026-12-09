@@ -117,6 +117,47 @@ class SettingsIn(BaseModel):
     evening_time: str | None = None
 
 
+# --------------------------- Питание / КБЖУ ---------------------------
+
+
+class NutritionIn(BaseModel):
+    name: str
+    meal: Literal["breakfast", "lunch", "dinner", "snack", "other"] = "other"
+    weight: float = 0
+    calories: float = 0
+    protein: float = 0
+    fat: float = 0
+    carbs: float = 0
+    log_date: str | None = None
+
+
+class NutritionTargetsIn(BaseModel):
+    calories: float | None = None
+    protein: float | None = None
+    fat: float | None = None
+    carbs: float | None = None
+
+
+# --------------------------- Долги ---------------------------
+
+
+class DebtIn(BaseModel):
+    counterparty: str
+    amount: float = Field(gt=0, description="Сумма в рублях")
+    direction: Literal["owed_to_me", "i_owe"] = "owed_to_me"
+    due_date: str | None = None
+    note: str = ""
+
+
+class DebtUpdate(BaseModel):
+    counterparty: str | None = None
+    amount: float | None = Field(default=None, gt=0)
+    direction: Literal["owed_to_me", "i_owe"] | None = None
+    status: Literal["open", "closed"] | None = None
+    due_date: str | None = None
+    note: str | None = None
+
+
 def rubles_to_cents(value: float | None) -> int | None:
     """Перевести рубли в копейки (без float-погрешностей)."""
     if value is None:

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d1117">
   <title>LOPS — Life Ops</title>
-  <link rel="stylesheet" href="/static/style.css?v=14">
+  <link rel="stylesheet" href="/static/style.css?v=15">
   <!-- telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и
        подключается в конце body перед app.js: telegram.org может быть
        недоступен у клиента, локальная копия грузится с нашего домена. -->
@@ -68,6 +68,13 @@
         </div>
 
         <div class="card">
+          <h2>Долги</h2>
+          <div id="debts-summary" class="muted"></div>
+          <div id="debts-list"></div>
+          <button id="manage-debts-btn" class="ghost">⚙️ Управление долгами</button>
+        </div>
+
+        <div class="card">
           <div class="card-head">
             <h2>Операции</h2>
             <button id="export-btn" class="mini">⬇️ Excel</button>
@@ -92,6 +99,20 @@
           <h2>Рутины</h2>
           <div id="routines"></div>
           <button id="manage-routines-btn" class="ghost">⚙️ Управление рутинами</button>
+        </div>
+      </section>
+
+      <!-- Вкладка: Питание -->
+      <section id="tab-nutrition" class="tab hidden">
+        <div class="card">
+          <h2>КБЖУ за сегодня</h2>
+          <div id="nutrition-summary"></div>
+          <button id="nutrition-targets-btn" class="ghost">⚙️ Норма КБЖУ</button>
+        </div>
+        <div class="card">
+          <h2>Приёмы пищи</h2>
+          <div id="nutrition-list"></div>
+          <button id="nutrition-add-btn" class="ghost">➕ Добавить еду</button>
         </div>
       </section>
 
@@ -128,6 +149,7 @@
       <button class="tabbtn active" data-tab="today">🏠<span>Сегодня</span></button>
       <button class="tabbtn" data-tab="finance">💰<span>Финансы</span></button>
       <button class="tabbtn" data-tab="habits">✅<span>Привычки</span></button>
+      <button class="tabbtn" data-tab="nutrition">🍽<span>Питание</span></button>
       <button class="tabbtn" data-tab="settings">⚙️<span>Настройки</span></button>
     </nav>
   </div>
@@ -143,6 +165,6 @@
   </div>
 
   <script src="/static/telegram-web-app.js"></script>
-  <script src="/static/app.js?v=14"></script>
+  <script src="/static/app.js?v=15"></script>
 </body>
 </html>

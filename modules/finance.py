@@ -583,3 +583,90 @@ async def build_month_xlsx(user_id: int, month: str | None = None) -> bytes:
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()
+
+
+# --------------------------- Долги ---------------------------
+
+DEBT_OWED_TO_ME = "owed_to_me"
+DEBT_I_OWE = "i_owe"
+DEBT_FIELDS = {"counterparty", "amount", "direction", "status", "due_date", "note"}
+
+
+async def get_debts(user_id: int, status: str | None = None) -> list[dict]:
+    """Список долгов (по умолчанию все; можно фильтровать по status)."""
+    sql = "SELECT * FROM debts WHERE user_id = ?"
+    params: list = [user_id]
+    if status:
+        sql += " AND status = ?"
+        params.append(status)
+    sql += " ORDER BY status, (due_date IS NULL), due_date, id"
+    rows = await get_db().fetchall(sql, params)
+    return [dict(row) for row in rows]
+
+
+async def create_debt(
+    user_id: int,
+    counterparty: str,
+    amount_cents: int,
+    direction: str = DEBT_OWED_TO_ME,
+    due_date: str | None = None,
+    note: str = "",
+) -> int:
+    """Создать долг. direction: 'owed_to_me' (мне должны) или 'i_owe' (я должен)."""
+    if direction not in (DEBT_OWED_TO_ME, DEBT_I_OWE):
+        direction = DEBT_OWED_TO_ME
+    return await get_db().execute_returning_id(
+        """
+        INSERT INTO debts (user_id, counterparty, amount, direction, due_date, note, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (user_id, counterparty, amount_cents, direction, due_date, note, utcnow_iso()),
+    )
+
+
+async def update_debt(user_id: int, debt_id: int, **fields) -> None:
+    data = {k: v for k, v in fields.items() if k in DEBT_FIELDS}
+    if not data:
+        return
+    assignments = ", ".join(f"{key} = ?" for key in data)
+    params = list(data.values()) + [debt_id, user_id]
+    await get_db().execute(
+        f"UPDATE debts SET {assignments} WHERE id = ? AND user_id = ?", params
+    )
+
+
+async def settle_debt(user_id: int, debt_id: int, closed: bool = True) -> bool:
+    """Закрыть (или снова открыть) долг."""
+    db = get_db()
+    row = await db.fetchone(
+        "SELECT id FROM debts WHERE id = ? AND user_id = ?", (debt_id, user_id)
+    )
+    if not row:
+        return False
+    await db.execute(
+        "UPDATE debts SET status = ?, closed_at = ? WHERE id = ? AND user_id = ?",
+        ("closed" if closed else "open", utcnow_iso() if closed else None, debt_id, user_id),
+    )
+    return True
+
+
+async def delete_debt(user_id: int, debt_id: int) -> None:
+    await get_db().execute(
+        "DELETE FROM debts WHERE id = ? AND user_id = ?", (debt_id, user_id)
+    )
+
+
+async def debts_summary(user_id: int) -> dict:
+    """Итоги по открытым долгам: мне должны, я должен, сальдо."""
+    rows = await get_db().fetchall(
+        "SELECT direction, COALESCE(SUM(amount), 0) AS total FROM debts "
+        "WHERE user_id = ? AND status = 'open' GROUP BY direction",
+        (user_id,),
+    )
+    owed_to_me = i_owe = 0
+    for row in rows:
+        if row["direction"] == DEBT_I_OWE:
+            i_owe = int(row["total"] or 0)
+        else:
+            owed_to_me = int(row["total"] or 0)
+    return {"owed_to_me": owed_to_me, "i_owe": i_owe, "net": owed_to_me - i_owe}

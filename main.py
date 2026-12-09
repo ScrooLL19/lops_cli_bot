@@ -13,7 +13,14 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from api import routes_finance, routes_habits, routes_settings, routes_system
+from api import (
+    routes_debts,
+    routes_finance,
+    routes_habits,
+    routes_nutrition,
+    routes_settings,
+    routes_system,
+)
 from bot import handlers
 from core import runtime
 from core.config import BASE_DIR, get_settings
@@ -34,6 +41,8 @@ def create_app() -> FastAPI:
     app.include_router(routes_settings.router)
     app.include_router(routes_finance.router)
     app.include_router(routes_habits.router)
+    app.include_router(routes_nutrition.router)
+    app.include_router(routes_debts.router)
 
     if WEBAPP_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(WEBAPP_DIR)), name="static")

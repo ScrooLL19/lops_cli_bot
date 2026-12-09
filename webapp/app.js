@@ -40,8 +40,10 @@ async function api(path, options = {}) {
   if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   const res = await fetch(path, { ...options, headers });
   if (res.status === 401) {
-    toast("Откройте приложение через Telegram", true);
-    throw new Error("unauthorized");
+    let detail = "Требуется вход через Telegram";
+    try { detail = (await res.json()).detail || detail; } catch (_) {}
+    toast(detail, true);
+    throw new Error(detail);
   }
   if (!res.ok) {
     let detail = res.statusText;

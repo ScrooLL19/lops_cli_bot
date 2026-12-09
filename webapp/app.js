@@ -32,6 +32,14 @@ function fmt(cents) {
   return v.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ₽";
 }
 
+function fmtDate(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" }) + " " +
+    d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+}
+
 function esc(s) {
   return String(s ?? "")
     .replace(/&/g, "\u0026amp;")
@@ -175,7 +183,7 @@ function renderTrend(points) {
       <span class="amount-income">+${fmt(totalInc)}</span></div>`;
 }
 
-function renderCalendar(cal) {
+function renderCalendar(cal, heat) {
   const statusClass = { done: "done", skipped: "skipped", frozen: "frozen", relapse: "relapse", missed: "missed" };
   if (!cal.habits || !cal.habits.length) { $("#calendar").innerHTML = '<div class="muted">Нет привычек</div>'; return; }
   const habit = cal.habits.find((h) => h.id === state.selectedHabitId) || cal.habits[0];
@@ -193,8 +201,10 @@ function renderCalendar(cal) {
     if (!st && isDaily && dt < todayMid && sched.includes((dt.getDay() + 6) % 7)) st = "missed";
     cells += `<div class="cal-cell ${statusClass[st] || ""}">${d}</div>`;
   }
+  const percentLine = heat ? `<div class="hm-line">Выполнено за месяц: <b>${heat.done}/${heat.scheduled}</b> (${heat.percent}%)</div>` : "";
   $("#calendar").innerHTML = `
     <div class="muted" style="margin-bottom:6px">${esc(habit.icon)} ${esc(habit.title)} — нажмите привычку выше, чтобы переключить</div>
+    ${percentLine}
     <div class="calendar">${cells}</div>
     <div class="legend cal-legend">
       <span class="item"><span class="dot" style="background:var(--success)"></span>выполнено</span>
@@ -284,7 +294,7 @@ async function renderFinance() {
   $("#transactions").innerHTML = txs.length ? txs.map((t) => `
     <div class="list-item">
       <div class="grow"><div class="title">${esc(t.category_icon || "❔")} ${esc(t.category_name || "Без категории")}</div>
-      <div class="sub">${esc(t.comment || "")}</div></div>
+      <div class="sub">${fmtDate(t.created_at)}${t.comment ? " · " + esc(t.comment) : ""}</div></div>
       <span class="${t.type === "income" ? "amount-income" : "amount-expense"}">${t.type === "income" ? "+" : "-"}${fmt(t.amount)}</span>
       <button class="icon" data-repeat="${t.id}">🔁</button>
       <button class="icon danger" data-del="${t.id}">🗑</button>
@@ -519,6 +529,10 @@ async function renderHabits() {
   if (!habits.some((h) => h.id === state.selectedHabitId)) {
     state.selectedHabitId = habits.length ? habits[0].id : null;
   }
+  let heat = null;
+  if (state.selectedHabitId) {
+    try { heat = await api(`/api/habits/heatmap?habit_id=${state.selectedHabitId}`); } catch (_) {}
+  }
   $("#habits-list").innerHTML = habits.length ? habits.map((h) => `
     <div class="list-item habit-row${h.id === state.selectedHabitId ? " selected" : ""}" data-select="${h.id}">
       <div class="grow"><div class="title">${esc(h.icon)} ${esc(h.title)}</div>
@@ -526,7 +540,7 @@ async function renderHabits() {
       ${h.habit_type === "counter" ? `<button class="icon" data-step="${h.id}" title="Шаг">➕</button>` : ""}
       <button class="icon" data-log="${h.id}" title="Отметить">✔️</button>
     </div>`).join("") : '<div class="muted">Привычек пока нет</div>';
-  renderCalendar(calendar);
+  renderCalendar(calendar, heat);
   renderRoutines(routines);
 
   $$("#habits-list .habit-row").forEach((row) => row.addEventListener("click", (e) => {
@@ -661,7 +675,7 @@ function openRoutineSheet() {
   $("#sheet").classList.remove("hidden");
   $("#routine-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const ids = $$("#routine-form input[type=checkbox]:checked").map((c) => Number(c.value));
+    const ids = Array.from($$("#routine-form input[type=checkbox]:checked")).map((c) => Number(c.value));
     if (!ids.length) { toast("Выберите хотя бы одну привычку", true); return; }
     await api("/api/routines", { method: "POST", body: JSON.stringify({ title: $("#routine-title").value, habit_ids: ids }) });
     $("#sheet").classList.add("hidden");
@@ -908,6 +922,26 @@ async function init() {
     toast("Откройте дашборд кнопкой в боте", true);
   }
   await loadTab("today");
+  maybeOnboard();
+}
+
+function maybeOnboard() {
+  try { if (localStorage.getItem("lops_onboarded")) return; } catch (_) { return; }
+  $("#sheet-title").textContent = "Добро пожаловать в LOPS 👋";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      <div class="onb"><b>🏠 Сегодня</b> — дневной лимит и привычки на сегодня.</div>
+      <div class="onb"><b>💰 Финансы</b> — траты, категории и лимиты, шаблоны, экспорт в Excel.</div>
+      <div class="onb"><b>✅ Привычки</b> — тап по привычке открывает действия: отметка, заморозка, срыв, изменить, удалить.</div>
+      <div class="onb"><b>⚙️ Настройки</b> — бюджет, таймзона, время брифингов.</div>
+      <div class="muted">Быстрый ввод трат — прямо в чат бота: <code>350 кофе</code>.</div>
+      <button id="onb-ok" class="primary">Понятно</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $("#onb-ok").addEventListener("click", () => {
+    try { localStorage.setItem("lops_onboarded", "1"); } catch (_) {}
+    $("#sheet").classList.add("hidden");
+  });
 }
 
 document.addEventListener("DOMContentLoaded", init);

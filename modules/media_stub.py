@@ -1,16 +1,20 @@
-"""Архитектурная заглушка распознавания чеков (GigaChat Vision).
+"""Распознавание чеков (GigaChat Vision).
 
 Протокол `ReceiptRecognizer` с реализациями:
 - `NullRecognizer` — заглушка (Vision выключен, по умолчанию);
-- `GigaChatVisionRecognizer` — реальный вызов GigaChat (lazy import httpx), включается флагом.
+- `GigaChatVisionRecognizer` — реальный вызов GigaChat (lazy import httpx).
 
-Фундамент заложен сейчас; живой вызов активируется при VISION_ENABLED=true и наличии credentials.
+Особенности GigaChat API:
+- авторизация через OAuth (ключ авторизации = base64(client_id:client_secret));
+- изображение сначала загружается в хранилище (`POST /files`, purpose=general),
+  затем передаётся в `chat/completions` через `attachments: [file_id]`;
+- для изображений нужна модель GigaChat-Pro или GigaChat-Max.
 """
 
 from __future__ import annotations
 
-import base64
 import json
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
@@ -21,7 +25,6 @@ from core.logging import get_logger
 logger = get_logger(__name__)
 
 GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
-GIGACHAT_CHAT_URL = "https://gigachat.devices.sberbank.ru/api/v1/chat/completions"
 
 RECEIPT_PROMPT = (
     "Ты — ассистент учёта расходов. На изображении кассовый чек. "
@@ -63,15 +66,37 @@ class NullRecognizer:
         )
 
 
+def _parse_receipt_json(content: str) -> dict:
+    """Достать JSON-объект из ответа модели (в т.ч. из ```json ... ```)."""
+    text = (content or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`").strip()
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        text = text[start : end + 1]
+    return json.loads(text)
+
+
 class GigaChatVisionRecognizer:
     """Распознавание чека через GigaChat Vision (Сбер)."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._token: str | None = None
+        self._token_expires_at: float = 0.0
+
+    @property
+    def _base_url(self) -> str:
+        return self.settings.gigachat_base_url.rstrip("/")
 
     async def _get_token(self) -> str:
         import httpx  # lazy import
+
+        if self._token and time.time() < self._token_expires_at - 60:
+            return self._token
 
         headers = {
             "Authorization": f"Basic {self.settings.gigachat_credentials}",
@@ -83,41 +108,59 @@ class GigaChatVisionRecognizer:
         async with httpx.AsyncClient(verify=False, timeout=self.settings.gigachat_timeout) as client:
             response = await client.post(GIGACHAT_OAUTH_URL, headers=headers, data=data)
             response.raise_for_status()
-            self._token = response.json()["access_token"]
+            payload = response.json()
+
+        self._token = payload["access_token"]
+        # expires_at — миллисекунды epoch; если нет — считаем 25 минут.
+        expires_ms = payload.get("expires_at")
+        self._token_expires_at = (
+            float(expires_ms) / 1000.0 if expires_ms else time.time() + 1500
+        )
         assert self._token is not None
         return self._token
+
+    async def _upload(self, client, token: str, image_bytes: bytes) -> str:
+        files = {"file": ("receipt.jpg", image_bytes, "image/jpeg")}
+        data = {"purpose": "general"}
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        response = await client.post(f"{self._base_url}/files", headers=headers, files=files, data=data)
+        response.raise_for_status()
+        return response.json()["id"]
+
+    async def _delete_file(self, client, token: str, file_id: str) -> None:
+        try:
+            await client.post(
+                f"{self._base_url}/files/{file_id}/delete",
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Не удалось удалить файл чека %s: %s", file_id, exc)
 
     async def recognize(self, image_bytes: bytes) -> ReceiptResult:
         import httpx  # lazy import
 
         try:
-            token = self._token or await self._get_token()
-            encoded = base64.b64encode(image_bytes).decode()
-            payload = {
-                "model": self.settings.gigachat_model,
-                "temperature": 0,
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": RECEIPT_PROMPT},
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": f"data:image/jpeg;base64,{encoded}"},
-                            },
-                        ],
-                    }
-                ],
-            }
-            headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+            token = await self._get_token()
             async with httpx.AsyncClient(
                 verify=False, timeout=self.settings.gigachat_timeout
             ) as client:
-                response = await client.post(GIGACHAT_CHAT_URL, headers=headers, json=payload)
+                file_id = await self._upload(client, token, image_bytes)
+                payload = {
+                    "model": self.settings.gigachat_model,
+                    "temperature": 0,
+                    "messages": [
+                        {"role": "user", "content": RECEIPT_PROMPT, "attachments": [file_id]}
+                    ],
+                }
+                headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+                response = await client.post(
+                    f"{self._base_url}/chat/completions", headers=headers, json=payload
+                )
                 response.raise_for_status()
                 content = response.json()["choices"][0]["message"]["content"]
+                await self._delete_file(client, token, file_id)
 
-            data = json.loads(content)
+            data = _parse_receipt_json(content)
             items = [
                 ReceiptItem(name=str(item.get("name", "")), price=float(item.get("price", 0)))
                 for item in data.get("items", [])

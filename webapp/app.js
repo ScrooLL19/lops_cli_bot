@@ -80,11 +80,38 @@ function initDataFromHash() {
   }
 }
 
+const CACHE_PREFIX = "lops_cache:";
+
+function readCache(path) {
+  try {
+    const raw = localStorage.getItem(CACHE_PREFIX + path);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) { return null; }
+}
+
+function writeCache(path, data) {
+  try { localStorage.setItem(CACHE_PREFIX + path, JSON.stringify(data)); } catch (_) {}
+}
+
 async function api(path, options = {}) {
   const initData = tg?.initData || initDataFromHash();
   const headers = { "X-Telegram-Init-Data": initData, ...(options.headers || {}) };
   if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, { ...options, headers });
+  const method = (options.method || "GET").toUpperCase();
+  let res;
+  try {
+    res = await fetch(path, { ...options, headers });
+  } catch (err) {
+    // Нет сети: для GET отдаём последние сохранённые данные (offline-заглушка).
+    if (method === "GET") {
+      const cached = readCache(path);
+      if (cached !== null) {
+        toast("Нет сети — показаны сохранённые данные", true);
+        return cached;
+      }
+    }
+    throw err;
+  }
   if (res.status === 401) {
     let detail = "Требуется вход через Telegram";
     try { detail = (await res.json()).detail || detail; } catch (_) {}
@@ -98,7 +125,12 @@ async function api(path, options = {}) {
   }
   if (res.status === 204) return null;
   const ct = res.headers.get("content-type") || "";
-  return ct.includes("application/json") ? res.json() : res.blob();
+  if (ct.includes("application/json")) {
+    const data = await res.json();
+    if (method === "GET") writeCache(path, data);
+    return data;
+  }
+  return res.blob();
 }
 
 /* --------------------------- Графики --------------------------- */

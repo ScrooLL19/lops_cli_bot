@@ -60,6 +60,20 @@ async def main() -> None:
     dispatcher = Dispatcher()
     dispatcher.include_router(handlers.router)
 
+    # Кнопка меню (слева от поля ввода) открывает Mini App.
+    if settings.webapp_url.startswith("https://"):
+        try:
+            from aiogram.types import MenuButtonWebApp, WebAppInfo
+
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="Дашборд", web_app=WebAppInfo(url=settings.webapp_url)
+                )
+            )
+            logger.info("Кнопка меню установлена: %s", settings.webapp_url)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Не удалось установить кнопку меню: %s", exc)
+
     scheduler = start_scheduler(bot)
 
     app = create_app()

@@ -62,7 +62,13 @@ async def cmd_start(message: Message) -> None:
         await message.answer("⛔ Доступ запрещён.")
         return
     await _ensure_user(message)
-    await message.answer(HELP_TEXT, reply_markup=keyboards.main_menu(settings.webapp_url))
+    await message.answer(
+        HELP_TEXT,
+        reply_markup=keyboards.dashboard_reply_keyboard(settings.webapp_url),
+    )
+    menu = keyboards.main_menu(settings.webapp_url)
+    if menu:
+        await message.answer("Открыть дашборд:", reply_markup=menu)
 
 
 @router.message(Command("help"))

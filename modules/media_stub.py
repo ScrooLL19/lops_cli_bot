@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -31,7 +32,8 @@ GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 RECOGNITION_PROMPT = (
     "Определи содержимое изображения. "
     "Если это кассовый чек — вызови функцию extract_receipt. "
-    "Если это еда или блюдо — вызови функцию extract_food. "
+    "Если это еда или блюдо — вызови функцию extract_food и обязательно оцени "
+    "примерный вес порции и КБЖУ (калории, белки, жиры, углеводы). "
     "Если на изображении ни чек, ни еда — не вызывай функции, а коротко ответь текстом."
 )
 
@@ -60,18 +62,21 @@ RECEIPT_FUNCTION = {
 
 FOOD_FUNCTION = {
     "name": "extract_food",
-    "description": "Вернуть данные о блюде/еде на фото с оценкой КБЖУ",
+    "description": (
+        "Вернуть данные о блюде/еде на фото. Обязательно оцени вес порции и КБЖУ "
+        "(калории, белки, жиры, углеводы) — не оставляй эти поля пустыми."
+    ),
     "parameters": {
         "type": "object",
         "properties": {
             "dish": {"type": "string", "description": "Название блюда"},
             "weight": {"type": "number", "description": "Примерный вес порции, граммы"},
-            "calories": {"type": "number", "description": "Калорийность, ккал"},
-            "protein": {"type": "number", "description": "Белки, г"},
-            "fat": {"type": "number", "description": "Жиры, г"},
-            "carbs": {"type": "number", "description": "Углеводы, г"},
+            "calories": {"type": "number", "description": "Калорийность порции, ккал"},
+            "protein": {"type": "number", "description": "Белки в порции, г"},
+            "fat": {"type": "number", "description": "Жиры в порции, г"},
+            "carbs": {"type": "number", "description": "Углеводы в порции, г"},
         },
-        "required": ["dish"],
+        "required": ["dish", "calories", "protein", "fat", "carbs"],
     },
 }
 
@@ -186,22 +191,35 @@ def _extract_vision_data(message: dict) -> tuple[str, dict]:
     return "receipt", data
 
 
+# Первое число в строке (в т.ч. с десятичным разделителем и знаком).
+_NUMBER_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
+
+
 def _to_float(value: object) -> float:
-    """Привести значение к float, устойчиво к русскому формату.
+    """Привести значение к float, устойчиво к «грязному» формату ответа модели.
 
     Модель может вернуть число строкой: ``"1 234,56"``, ``"1234.56 ₽"``,
-    ``"1 234,56 руб."``. Нормализуем разделители и убираем символы валюты.
+    ``"1 234,56 руб."``, ``"≈500 ккал"``, ``"500-550"``, ``"около 320 г"``.
+    Раньше любая посторонняя примесь (≈, ~, «около», диапазон) приводила к тому,
+    что значение молча становилось 0. Теперь нормализуем разделители (убираем
+    пробелы-разряды, запятую заменяем точкой) и берём первое встреченное число.
     """
+    if isinstance(value, bool):
+        return float(value)
     if isinstance(value, (int, float)):
         return float(value)
-    if value is None:
+    if value is None or isinstance(value, (list, tuple, dict, set)):
         return 0.0
-    text = str(value).strip()
-    for token in ("\u00a0", " ", "₽", "руб.", "руб", "р.", "RUB", "ккал", "г"):
-        text = text.replace(token, "")
+    text = str(value)
+    # Неразрывные/узкие пробелы → обычный, затем убираем разделители разрядов.
+    text = text.replace("\u00a0", " ").replace("\u202f", " ").replace(" ", "")
+    # Запятая как десятичный разделитель (русский формат).
     text = text.replace(",", ".")
+    match = _NUMBER_RE.search(text)
+    if not match:
+        return 0.0
     try:
-        return float(text)
+        return float(match.group())
     except ValueError:
         return 0.0
 
@@ -220,7 +238,7 @@ def _build_receipt(data: dict) -> ReceiptResult:
 
 
 def _build_food(data: dict) -> FoodResult:
-    return FoodResult(
+    food = FoodResult(
         dish=str(data.get("dish", "") or "").strip(),
         weight=_to_float(data.get("weight")),
         calories=_to_float(data.get("calories")),
@@ -228,6 +246,10 @@ def _build_food(data: dict) -> FoodResult:
         fat=_to_float(data.get("fat")),
         carbs=_to_float(data.get("carbs")),
     )
+    # Если модель не вернула калории, но дала БЖУ — оценим по коэффициентам Этуотера.
+    if food.calories <= 0 and (food.protein or food.fat or food.carbs):
+        food.calories = round(food.protein * 4 + food.fat * 9 + food.carbs * 4, 1)
+    return food
 
 
 class GigaChatVisionRecognizer:

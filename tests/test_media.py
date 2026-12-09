@@ -112,3 +112,19 @@ def test_to_float_plain_and_invalid() -> None:
     assert _to_float("250.5") == 250.5
     assert _to_float(None) == 0.0
     assert _to_float("abc") == 0.0
+
+
+def test_to_float_messy_model_output() -> None:
+    """Значения со «мусорными» префиксами/единицами не должны превращаться в 0."""
+    assert _to_float("≈500 ккал") == 500
+    assert _to_float("~320 г") == 320
+    assert _to_float("около 250") == 250
+    assert _to_float("500-550") == 500
+    assert _to_float("1 234,56 руб.") == 1234.56
+    assert _to_float([1, 2]) == 0.0
+
+
+def test_build_food_derives_calories_from_macros() -> None:
+    """Если калории не пришли, но есть БЖУ — оцениваем по коэффициентам Этуотера."""
+    food = _build_food({"dish": "Курица", "protein": 10, "fat": 5, "carbs": 20})
+    assert food.calories == 165  # 10*4 + 5*9 + 20*4

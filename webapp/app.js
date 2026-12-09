@@ -113,16 +113,57 @@ function renderDonut(items) {
     ${esc(item.icon)} ${esc(item.name)} — ${item.share}%</span>`).join("");
 }
 
+const MONTHS_RU = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+
+function renderForecast(f) {
+  const rows = [
+    `<div class="stat"><span class="muted">Потрачено</span><b>${fmt(f.spent)}</b></div>`,
+    `<div class="stat"><span class="muted">Прогноз до конца</span><b>${fmt(f.projected)}</b></div>`,
+  ];
+  let note = "Задайте бюджет в настройках, чтобы видеть отклонение.";
+  if (f.budget) {
+    const delta = f.projected - f.budget;
+    const over = f.projected > f.budget;
+    rows.push(`<div class="stat"><span class="muted">Бюджет</span><b>${fmt(f.budget)}</b></div>`);
+    rows.push(`<div class="stat"><span class="muted">${over ? "Перерасход" : "Запас"}</span>
+      <b class="${over ? "amount-expense" : "amount-income"}">${over ? "−" : "+"}${fmt(Math.abs(delta))}</b></div>`);
+    note = over
+      ? "⚠️ При текущем темпе бюджет будет превышен."
+      : "✅ При текущем темпе вы укладываетесь в бюджет.";
+  }
+  $("#forecast").innerHTML =
+    `<div class="stat-grid">${rows.join("")}</div><div class="muted" style="margin-top:8px">${note}</div>`;
+}
+
 function renderTrend(points) {
-  const max = Math.max(1, ...points.map((p) => p.expense));
+  if (!points || !points.length) { $("#trend").innerHTML = '<div class="muted">Нет данных</div>'; return; }
+  const max = Math.max(1, ...points.map((p) => Math.max(p.expense || 0, p.income || 0)));
+  const lastMonth = points[points.length - 1].month;
+  const rows = points.map((p) => {
+    const m = Number(p.month.slice(5));
+    const isLast = p.month === lastMonth;
+    const eW = Math.round(((p.expense || 0) / max) * 100);
+    const iW = Math.round(((p.income || 0) / max) * 100);
+    return `
+      <div class="trend-row${isLast ? " current" : ""}">
+        <span class="trend-month">${MONTHS_RU[m - 1]}</span>
+        <div class="trend-track">
+          <div class="trend-fill expense" style="width:${eW}%"></div>
+          <div class="trend-fill income" style="width:${iW}%"></div>
+        </div>
+        <span class="trend-nums">
+          <span class="amount-expense">−${fmt(p.expense || 0)}</span>
+          <span class="amount-income">+${fmt(p.income || 0)}</span>
+        </span>
+      </div>`;
+  }).join("");
+  const totalExp = points.reduce((s, p) => s + (p.expense || 0), 0);
+  const totalInc = points.reduce((s, p) => s + (p.income || 0), 0);
   $("#trend").innerHTML = `
-    <div class="bars">
-      ${points.map((p) => `
-        <div style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%">
-          <div class="bar" style="height:${(p.expense / max) * 100}%"></div>
-          <div class="bar-label">${p.month.slice(5)}</div>
-        </div>`).join("")}
-    </div>`;
+    <div class="trend">${rows}</div>
+    <div class="trend-total muted">За ${points.length} мес.:
+      <span class="amount-expense">−${fmt(totalExp)}</span> ·
+      <span class="amount-income">+${fmt(totalInc)}</span></div>`;
 }
 
 function renderCalendar(cal) {
@@ -212,9 +253,7 @@ async function renderFinance() {
   ]);
 
   renderDonut(analytics.by_category);
-  $("#forecast").innerHTML = forecast.budget
-    ? `Прогноз до конца месяца: <b>${fmt(forecast.projected)}</b>${forecast.over_budget ? ' <span class="amount-expense">— риск перерасхода</span>' : ""}`
-    : "Задайте бюджет в настройках";
+  renderForecast(forecast);
   renderTrend(trend);
 
   $("#transactions").innerHTML = txs.length ? txs.map((t) => `
@@ -277,8 +316,53 @@ async function renderSettings() {
 
 /* --------------------------- Обработчики --------------------------- */
 
+function openHabitSheet() {
+  $("#sheet-title").textContent = "Новая привычка";
+  $("#sheet-content").innerHTML = `
+    <form id="habit-form" class="col">
+      <label>Название
+        <input id="hb-title" type="text" placeholder="Например, Чтение" required>
+      </label>
+      <label>Иконка (эмодзи)
+        <input id="hb-icon" type="text" value="✅" maxlength="4">
+      </label>
+      <label>Тип
+        <select id="hb-type">
+          <option value="boolean">Да / Нет</option>
+          <option value="counter">Счётчик</option>
+          <option value="avoid">Избегать (негативная)</option>
+        </select>
+      </label>
+      <label>Цель за день
+        <input id="hb-target" type="number" min="1" value="1">
+      </label>
+      <label>Единица измерения
+        <input id="hb-unit" type="text" placeholder="напр. раз, стр, мл">
+      </label>
+      <button type="submit" class="primary">Создать привычку</button>
+    </form>`;
+  $("#sheet").classList.remove("hidden");
+  $("#habit-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/habits", {
+      method: "POST",
+      body: JSON.stringify({
+        title: $("#hb-title").value,
+        icon: $("#hb-icon").value || "✅",
+        habit_type: $("#hb-type").value,
+        target_value: parseInt($("#hb-target").value, 10) || 1,
+        unit: $("#hb-unit").value,
+      }),
+    });
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast("Привычка создана");
+    await renderHabits();
+  });
+}
+
 function setupHandlers() {
   $$(".tabbtn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  $("#add-habit-btn").addEventListener("click", openHabitSheet);
 
   $("#quick-add").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -290,16 +374,14 @@ function setupHandlers() {
     });
     $("#qa-amount").value = ""; $("#qa-comment").value = "";
     haptic("medium"); toast("Операция добавлена");
+    await renderFinance();  // сразу обновляем диаграмму, прогноз и ленту
   });
 
   $("#export-btn").addEventListener("click", async () => {
     const month = new Date().toISOString().slice(0, 7);
-    const blob = await api(`/api/export/xlsx?month=${month}`);
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = `lops_${month}.xlsx`; a.click();
-    URL.revokeObjectURL(url);
-    haptic("light"); toast("Отчёт скачан");
+    // В WebView Mini App скачивание файла недоступно — просим бота прислать его в чат.
+    await api(`/api/export/xlsx/send?month=${month}`, { method: "POST" });
+    haptic("medium"); toast("Отчёт отправлен в чат с ботом");
   });
 
   $("#settings-form").addEventListener("submit", async (e) => {

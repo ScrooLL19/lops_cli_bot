@@ -123,6 +123,56 @@ def format_limit_alert(alert: dict, threshold: int) -> str:
     )
 
 
+async def budget_alerts(user_id: int) -> list[dict]:
+    """Пороги 80/100 по общему месячному бюджету и лимитам категорий.
+
+    Возвращает список алертов с уникальным ключом (для идемпотентности).
+    """
+    alerts: list[dict] = []
+
+    budget = await finance.daily_budget(user_id)
+    if budget.get("budget"):
+        for threshold in (80, 100):
+            if budget["percent"] >= threshold:
+                alerts.append(
+                    {
+                        "key": f"budget:{threshold}",
+                        "threshold": threshold,
+                        "name": "Месячный бюджет",
+                        "icon": "💰",
+                        "spent": budget["spent"],
+                        "limit": budget["budget"],
+                        "percent": budget["percent"],
+                    }
+                )
+
+    for item in await finance.check_limits(user_id):
+        for threshold in (80, 100):
+            if item["percent"] >= threshold:
+                alerts.append(
+                    {
+                        "key": f"limit:{item['category_id']}:{threshold}",
+                        "threshold": threshold,
+                        "name": item["name"],
+                        "icon": item["icon"],
+                        "spent": item["spent"],
+                        "limit": item["limit"],
+                        "percent": item["percent"],
+                    }
+                )
+    return alerts
+
+
+async def dispatch_alerts(user_id: int, period: str, send) -> None:
+    """Отправить новые (не отправленные ранее за period) алерты по бюджету/лимитам.
+
+    `send` — async-функция отправки текста. Идемпотентность через notification_log.
+    """
+    for alert in await budget_alerts(user_id):
+        if await get_db().mark_notified(user_id, alert["key"], period):
+            await send(format_limit_alert(alert, alert["threshold"]))
+
+
 async def format_weekly_report(user_id: int) -> str:
     """Еженедельный отчёт по привычкам (вечер воскресенья)."""
     user = await _user_row(user_id)

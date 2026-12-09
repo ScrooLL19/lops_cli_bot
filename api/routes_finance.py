@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from aiogram.types import BufferedInputFile
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 
@@ -15,6 +16,7 @@ from api.schemas import (
     TransactionIn,
     rubles_to_cents,
 )
+from core import runtime
 from core.database import get_db
 from core.security import TelegramUser
 from modules import finance, habits
@@ -175,6 +177,21 @@ async def export_xlsx(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post("/export/xlsx/send")
+async def export_xlsx_send(
+    month: str | None = None, user: TelegramUser = Depends(get_current_user)
+) -> dict:
+    """Отправить отчёт за месяц в чат с ботом (работает внутри WebView Mini App)."""
+    bot = runtime.get_bot()
+    if bot is None:
+        raise HTTPException(status_code=503, detail="Бот недоступен, попробуйте позже")
+    content = await finance.build_month_xlsx(user.id, month)
+    filename = f"lops_report_{month or 'current'}.xlsx"
+    document = BufferedInputFile(content, filename=filename)
+    await bot.send_document(user.id, document, caption="📊 Отчёт LOPS за месяц")
+    return {"ok": True}
 
 
 # --------------------------- Регулярные платежи ---------------------------

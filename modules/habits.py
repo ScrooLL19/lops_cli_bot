@@ -251,17 +251,27 @@ async def compute_streak(user_id: int, habit: dict) -> int:
 
     if habit["schedule_type"] == WEEKLY_TARGET:
         target = int(habit["schedule_value"] or 1)
+        # Считаем выполненные дни по неделям из уже загруженных логов (без N+1 запросов).
+        week_done: dict[date, int] = {}
+        for day_str, status in logs.items():
+            if status not in (STATUS_DONE, STATUS_FROZEN):
+                continue
+            try:
+                logged = date.fromisoformat(day_str)
+            except ValueError:
+                continue
+            week_start = logged - timedelta(days=logged.weekday())
+            week_done[week_start] = week_done.get(week_start, 0) + 1
+
+        current_week = today - timedelta(days=today.weekday())
         streak = 0
-        week_start = today - timedelta(days=today.weekday())
+        week_start = current_week
         for _ in range(260):
-            done = await _count_done(habit["id"], week_start, week_start + timedelta(days=6))
-            if done >= target:
+            if week_done.get(week_start, 0) >= target:
                 streak += 1
-            elif week_start <= today - timedelta(days=today.weekday()) - timedelta(days=7):
-                break
-            else:
-                # текущая неделя ещё не закрыта — не прерываем
-                pass
+            elif week_start < current_week:
+                break  # прошлая неделя не закрыта — серия прервана
+            # текущая неделя ещё не закрыта — не прерываем
             week_start -= timedelta(days=7)
         return streak
 

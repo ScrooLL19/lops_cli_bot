@@ -32,14 +32,13 @@ async def _send_morning(bot: Bot, user_id: int, period: str) -> None:
         return
     await _safe_send(bot, user_id, await notifications.format_morning_briefing(user_id))
 
-    # Алерты по лимитам утром (идемпотентно)
+    # Алерты по бюджету и лимитам категорий утром (идемпотентно)
     month = period[:7]
-    for alert in await finance.check_limits(user_id, month):
-        for threshold in (80, 100):
-            if alert["percent"] >= threshold:
-                key = f"limit:{alert['category_id']}:{threshold}"
-                if await db.mark_notified(user_id, key, month):
-                    await _safe_send(bot, user_id, notifications.format_limit_alert(alert, threshold))
+
+    async def _send(text: str) -> None:
+        await _safe_send(bot, user_id, text)
+
+    await notifications.dispatch_alerts(user_id, month, _send)
 
 
 async def _send_evening(bot: Bot, user_id: int, period: str) -> None:
@@ -87,6 +86,16 @@ async def _send_weekly_report(bot: Bot, user_id: int, period: str) -> None:
     await _safe_send(bot, user_id, await notifications.format_weekly_report(user_id))
 
 
+async def _check_budget_alerts(bot: Bot, user_id: int, local_dt: datetime) -> None:
+    """Периодическая проверка бюджета/лимитов (лов. траты, добавленные не из чата)."""
+    month = local_dt.strftime("%Y-%m")
+
+    async def _send(text: str) -> None:
+        await _safe_send(bot, user_id, text)
+
+    await notifications.dispatch_alerts(user_id, month, _send)
+
+
 async def _backup(bot: Bot, period: str) -> None:
     """Ночной бэкап БД в Telegram (админу)."""
     admin_id = settings.admin_id
@@ -123,6 +132,7 @@ async def tick(bot: Bot) -> None:
                     await _send_weekly_report(bot, user_id, period)
             await _send_habit_reminders(bot, user_id, local)
             await _send_recurring_reminders(bot, user_id)
+            await _check_budget_alerts(bot, user_id, local)
         except Exception as exc:  # noqa: BLE001
             logger.exception("Ошибка tick для пользователя %s: %s", user_id, exc)
 

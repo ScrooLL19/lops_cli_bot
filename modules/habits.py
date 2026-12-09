@@ -41,6 +41,27 @@ HABIT_FIELDS = {
     "is_archived",
 }
 
+# Готовые шаблоны привычек для быстрого старта.
+# schedule_value для daily — список дней недели (Пн=0 … Вс=6).
+HABIT_TEMPLATES: list[dict] = [
+    {"title": "Пить воду", "icon": "💧", "habit_type": COUNTER, "target_value": 8,
+     "step_value": 1, "unit": "стаканов", "schedule_type": DAILY},
+    {"title": "Зарядка", "icon": "🤸", "habit_type": BOOLEAN, "schedule_type": DAILY},
+    {"title": "Медитация", "icon": "🧘", "habit_type": COUNTER, "target_value": 10,
+     "step_value": 1, "unit": "мин", "schedule_type": DAILY},
+    {"title": "Чтение", "icon": "📚", "habit_type": COUNTER, "target_value": 30,
+     "step_value": 5, "unit": "мин", "schedule_type": DAILY},
+    {"title": "Шаги", "icon": "🚶", "habit_type": COUNTER, "target_value": 8000,
+     "step_value": 1000, "unit": "шагов", "schedule_type": DAILY},
+    {"title": "Спорт", "icon": "🏋️", "habit_type": BOOLEAN, "schedule_type": DAILY,
+     "schedule_value": [0, 2, 4]},
+    {"title": "Без сахара", "icon": "🚫", "habit_type": AVOID, "schedule_type": DAILY},
+    {"title": "Английский", "icon": "🇬🇧", "habit_type": COUNTER, "target_value": 15,
+     "step_value": 5, "unit": "мин", "schedule_type": DAILY},
+    {"title": "Дневник", "icon": "📝", "habit_type": BOOLEAN, "schedule_type": DAILY},
+    {"title": "Сон 7+ часов", "icon": "😴", "habit_type": BOOLEAN, "schedule_type": DAILY},
+]
+
 
 async def _user_tz(user_id: int) -> str:
     row = await get_db().fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))

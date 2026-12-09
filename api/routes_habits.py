@@ -27,6 +27,11 @@ async def list_habits(user: TelegramUser = Depends(get_current_user)) -> list[di
     return result
 
 
+@router.get("/habits/templates")
+async def habit_templates(_: TelegramUser = Depends(get_current_user)) -> list[dict]:
+    return habits.HABIT_TEMPLATES
+
+
 @router.post("/habits")
 async def create_habit(payload: HabitIn, user: TelegramUser = Depends(get_current_user)) -> dict:
     await _ensure(user)

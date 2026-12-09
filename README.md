@@ -62,9 +62,24 @@ Web-сервер поднимется на `http://localhost:8080`.
 | `VISION_ENABLED`, `GIGACHAT_*` | Распознавание чеков (GigaChat Vision) |
 | `DEV_MODE` | Отключить строгую проверку доступа (только локально) |
 
-## Деплой на Orange Pi
+## Деплой на Orange Pi — одной командой
 
-Подробно — в [`deploy/README.md`](deploy/README.md). Кратко: `git clone` → venv → `.env` → `systemd` (`deploy/lops.service`) → `cloudflared` (HTTPS).
+Репозиторий публичный, поэтому установка сводится к одной строке (нужен `curl`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ScrooLL19/lops_cli_bot/main/deploy/install.sh | sudo bash
+```
+
+Скрипт [`deploy/install.sh`](deploy/install.sh:1) сам: ставит пакеты, клонирует/обновляет репозиторий в `/opt/lops_cli_bot`, создаёт venv и ставит зависимости, создаёт `.env`, устанавливает и запускает systemd-сервис `lops` с автозапуском.
+
+С заполнением `.env` и постоянным HTTPS-туннелем Cloudflare (нужен домен в Cloudflare):
+
+```bash
+sudo BOT_TOKEN=123456:ABC... ALLOWED_USERS=210754903 ADMIN_USER_ID=210754903 \
+     DOMAIN=lops.example.com bash /opt/lops_cli_bot/deploy/install.sh
+```
+
+Подробная инструкция (ручные шаги, варианты туннеля, обновление, бэкапы) — в [`deploy/README.md`](deploy/README.md:1).
 
 ## Обновление по кнопке
 

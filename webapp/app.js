@@ -262,6 +262,7 @@ async function loadTab(tab) {
     if (tab === "today") await renderToday();
     if (tab === "finance") await renderFinance();
     if (tab === "habits") await renderHabits();
+    if (tab === "nutrition") await renderNutrition();
     if (tab === "settings") await renderSettings();
   } catch (e) {
     toast(e.message, true);
@@ -309,12 +310,13 @@ async function renderToday() {
 
 async function renderFinance() {
   const month = new Date().toISOString().slice(0, 7);
-  const [analytics, forecast, trend, txs, templates] = await Promise.all([
+  const [analytics, forecast, trend, txs, templates, debts] = await Promise.all([
     api(`/api/analytics/month?month=${month}`),
     api(`/api/analytics/forecast?month=${month}`),
     api("/api/analytics/trend?months=6"),
     api(`/api/transactions?month=${month}&limit=${state.txLimit}`),
     api("/api/templates"),
+    api("/api/debts"),
   ]);
 
   renderDonut(analytics.by_category);
@@ -322,6 +324,7 @@ async function renderFinance() {
   renderTrend(trend);
   renderLimits(analytics.limits);
   renderTemplates(templates);
+  renderDebts(debts);
 
   $("#transactions").innerHTML = txs.length ? txs.map((t) => `
     <div class="list-item">
@@ -879,6 +882,222 @@ function openRecurringSheet() {
   });
 }
 
+/* --------------------------- Питание / КБЖУ --------------------------- */
+
+const MEAL_LABELS = { breakfast: "Завтрак", lunch: "Обед", dinner: "Ужин", snack: "Перекус", other: "Прочее" };
+
+async function renderNutrition() {
+  const data = await api("/api/nutrition");
+  const t = data.totals, tg = data.targets, p = data.percent;
+  const rows = [
+    ["🔥", "Калории", t.calories, tg.calories, p.calories, "ккал"],
+    ["🥩", "Белки", t.protein, tg.protein, p.protein, "г"],
+    ["🧈", "Жиры", t.fat, tg.fat, p.fat, "г"],
+    ["🍞", "Углеводы", t.carbs, tg.carbs, p.carbs, "г"],
+  ];
+  $("#nutrition-summary").innerHTML = rows.map(([icon, label, val, tgt, pct, unit]) => {
+    const cls = tgt ? (pct >= 100 ? "danger" : pct >= 80 ? "warn" : "success") : "";
+    const target = tgt ? ` / ${Math.round(tgt)}` : "";
+    const bar = tgt
+      ? `<div class="progress ${cls}"><span style="width:${Math.min(pct, 100)}%"></span></div><div class="muted">${pct}%</div>`
+      : "";
+    return `<div class="limit-row"><div class="limit-head"><span>${icon} ${label}</span>
+      <span class="mono">${Math.round(val)}${target} ${unit}</span></div>${bar}</div>`;
+  }).join("");
+
+  const entries = data.entries || [];
+  $("#nutrition-list").innerHTML = entries.length ? entries.map((e) => `
+    <div class="list-item">
+      <div class="grow"><div class="title">${esc(e.name)}</div>
+      <div class="sub">${MEAL_LABELS[e.meal] || "Прочее"} · 🔥${Math.round(e.calories)} ккал · Б${Math.round(e.protein)} Ж${Math.round(e.fat)} У${Math.round(e.carbs)}</div></div>
+      <button class="icon danger" data-nutdel="${e.id}">🗑</button>
+    </div>`).join("") : '<div class="muted">Записей за сегодня нет</div>';
+
+  $$("#nutrition-list [data-nutdel]").forEach((b) => b.addEventListener("click", async () => {
+    await api(`/api/nutrition/${b.dataset.nutdel}`, { method: "DELETE" });
+    haptic("medium"); toast("Удалено"); renderNutrition();
+  }));
+}
+
+function openNutritionAddSheet() {
+  $("#sheet-title").textContent = "Добавить еду";
+  $("#sheet-content").innerHTML = `
+    <form id="nut-form" class="col">
+      <label>Название
+        <input id="nut-name" type="text" placeholder="Напр. Овсянка" required>
+      </label>
+      <label>Приём пищи
+        <select id="nut-meal">
+          <option value="breakfast">Завтрак</option>
+          <option value="lunch">Обед</option>
+          <option value="dinner">Ужин</option>
+          <option value="snack">Перекус</option>
+          <option value="other">Прочее</option>
+        </select>
+      </label>
+      <label>Вес, г
+        <input id="nut-weight" type="number" step="1" min="0" value="">
+      </label>
+      <div class="row">
+        <label>Ккал<input id="nut-cal" type="number" step="1" min="0" value="0"></label>
+        <label>Белки<input id="nut-p" type="number" step="0.1" min="0" value="0"></label>
+      </div>
+      <div class="row">
+        <label>Жиры<input id="nut-f" type="number" step="0.1" min="0" value="0"></label>
+        <label>Углеводы<input id="nut-c" type="number" step="0.1" min="0" value="0"></label>
+      </div>
+      <button type="submit" class="primary">Добавить</button>
+    </form>`;
+  $("#sheet").classList.remove("hidden");
+  $("#nut-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/nutrition", {
+      method: "POST",
+      body: JSON.stringify({
+        name: $("#nut-name").value,
+        meal: $("#nut-meal").value,
+        weight: parseFloat($("#nut-weight").value) || 0,
+        calories: parseFloat($("#nut-cal").value) || 0,
+        protein: parseFloat($("#nut-p").value) || 0,
+        fat: parseFloat($("#nut-f").value) || 0,
+        carbs: parseFloat($("#nut-c").value) || 0,
+      }),
+    });
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast("Добавлено");
+    await renderNutrition();
+  });
+}
+
+async function openNutritionTargetsSheet() {
+  const tg = await api("/api/nutrition/targets");
+  $("#sheet-title").textContent = "Норма КБЖУ";
+  $("#sheet-content").innerHTML = `
+    <form id="nut-targets-form" class="col">
+      <label>Калории, ккал<input id="tg-cal" type="number" step="1" min="0" value="${tg.calories || ""}"></label>
+      <div class="row">
+        <label>Белки, г<input id="tg-p" type="number" step="1" min="0" value="${tg.protein || ""}"></label>
+        <label>Жиры, г<input id="tg-f" type="number" step="1" min="0" value="${tg.fat || ""}"></label>
+      </div>
+      <label>Углеводы, г<input id="tg-c" type="number" step="1" min="0" value="${tg.carbs || ""}"></label>
+      <button type="submit" class="primary">Сохранить</button>
+    </form>`;
+  $("#sheet").classList.remove("hidden");
+  $("#nut-targets-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/nutrition/targets", {
+      method: "PATCH",
+      body: JSON.stringify({
+        calories: parseFloat($("#tg-cal").value) || 0,
+        protein: parseFloat($("#tg-p").value) || 0,
+        fat: parseFloat($("#tg-f").value) || 0,
+        carbs: parseFloat($("#tg-c").value) || 0,
+      }),
+    });
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast("Норма сохранена");
+    await renderNutrition();
+  });
+}
+
+/* --------------------------- Долги --------------------------- */
+
+function renderDebts(data) {
+  const summary = data.summary || { owed_to_me: 0, i_owe: 0 };
+  $("#debts-summary").innerHTML =
+    `Мне должны: <b>${fmt(summary.owed_to_me)}</b> · Я должен: <b>${fmt(summary.i_owe)}</b>`;
+  const items = (data.items || []).filter((d) => d.status === "open");
+  $("#debts-list").innerHTML = items.length ? items.map((d) => `
+    <div class="list-item">
+      <div class="grow"><div class="title">${esc(d.counterparty)}</div>
+      <div class="sub">${d.direction === "i_owe" ? "я должен" : "мне должны"}${d.due_date ? " · до " + esc(d.due_date) : ""}</div></div>
+      <span class="${d.direction === "i_owe" ? "amount-expense" : "amount-income"}">${fmt(d.amount)}</span>
+      <button class="icon" data-debtsettle="${d.id}" title="Закрыть">✅</button>
+      <button class="icon danger" data-debtdel="${d.id}">🗑</button>
+    </div>`).join("") : '<div class="muted">Открытых долгов нет</div>';
+
+  $$("#debts-list [data-debtsettle]").forEach((b) => b.addEventListener("click", async () => {
+    await api(`/api/debts/${b.dataset.debtsettle}/settle`, { method: "POST" });
+    haptic("medium"); toast("Долг закрыт"); renderFinance();
+  }));
+  $$("#debts-list [data-debtdel]").forEach((b) => b.addEventListener("click", () => {
+    confirmDialog("Удалить долг?", async () => {
+      await api(`/api/debts/${b.dataset.debtdel}`, { method: "DELETE" });
+      haptic("medium"); toast("Удалено"); renderFinance();
+    });
+  }));
+}
+
+async function openDebtsManageSheet() {
+  const data = await api("/api/debts");
+  $("#sheet-title").textContent = "Долги";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      ${(data.items || []).length ? data.items.map((d) => `
+        <div class="list-item">
+          <div class="grow"><div class="title">${esc(d.counterparty)}</div>
+          <div class="sub">${d.direction === "i_owe" ? "я должен" : "мне должны"} · ${d.status === "closed" ? "закрыт" : "открыт"}${d.due_date ? " · до " + esc(d.due_date) : ""}</div></div>
+          <span class="${d.direction === "i_owe" ? "amount-expense" : "amount-income"}">${fmt(d.amount)}</span>
+          ${d.status === "open" ? `<button class="icon" data-settle="${d.id}">✅</button>` : ""}
+          <button class="icon danger" data-debtdel="${d.id}">🗑</button>
+        </div>`).join("") : '<div class="muted">Долгов нет</div>'}
+      <button id="debt-add" class="primary">➕ Добавить долг</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $("#debt-add").addEventListener("click", openDebtSheet);
+  $$("#sheet-content [data-settle]").forEach((b) => b.addEventListener("click", async () => {
+    await api(`/api/debts/${b.dataset.settle}/settle`, { method: "POST" });
+    haptic("medium"); toast("Закрыт"); openDebtsManageSheet();
+  }));
+  $$("#sheet-content [data-debtdel]").forEach((b) => b.addEventListener("click", async () => {
+    await api(`/api/debts/${b.dataset.debtdel}`, { method: "DELETE" });
+    haptic("medium"); toast("Удалено"); openDebtsManageSheet();
+  }));
+}
+
+function openDebtSheet() {
+  $("#sheet-title").textContent = "Новый долг";
+  $("#sheet-content").innerHTML = `
+    <form id="debt-form" class="col">
+      <label>Контрагент
+        <input id="debt-who" type="text" placeholder="Напр. Иван" required>
+      </label>
+      <label>Сумма, ₽
+        <input id="debt-amount" type="number" step="0.01" min="0.01" required>
+      </label>
+      <label>Направление
+        <select id="debt-dir">
+          <option value="owed_to_me">Мне должны</option>
+          <option value="i_owe">Я должен</option>
+        </select>
+      </label>
+      <label>Срок (необязательно)
+        <input id="debt-due" type="date">
+      </label>
+      <label>Заметка
+        <input id="debt-note" type="text" placeholder="необязательно">
+      </label>
+      <button type="submit" class="primary">Добавить</button>
+    </form>`;
+  $("#sheet").classList.remove("hidden");
+  $("#debt-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/debts", {
+      method: "POST",
+      body: JSON.stringify({
+        counterparty: $("#debt-who").value,
+        amount: parseFloat($("#debt-amount").value),
+        direction: $("#debt-dir").value,
+        due_date: $("#debt-due").value || null,
+        note: $("#debt-note").value,
+      }),
+    });
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast("Долг добавлен");
+    await renderFinance();
+  });
+}
+
 function setupHandlers() {
   $$(".tabbtn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   $("#add-habit-btn").addEventListener("click", () => openHabitSheet());
@@ -886,6 +1105,9 @@ function setupHandlers() {
   $("#manage-categories-btn").addEventListener("click", openCategoriesSheet);
   $("#manage-templates-btn").addEventListener("click", openTemplatesManageSheet);
   $("#manage-routines-btn").addEventListener("click", openRoutinesManageSheet);
+  $("#nutrition-add-btn").addEventListener("click", openNutritionAddSheet);
+  $("#nutrition-targets-btn").addEventListener("click", openNutritionTargetsSheet);
+  $("#manage-debts-btn").addEventListener("click", openDebtsManageSheet);
   $("#tx-more-btn").addEventListener("click", () => { state.txLimit += 50; renderFinance(); });
 
   $("#quick-add").addEventListener("submit", async (e) => {

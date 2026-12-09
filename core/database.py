@@ -144,11 +144,53 @@ CREATE TABLE IF NOT EXISTS notification_log (
     UNIQUE (user_id, key, period)
 );
 
+-- Питание / КБЖУ
+CREATE TABLE IF NOT EXISTS nutrition_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    log_date   TEXT NOT NULL,
+    meal       TEXT NOT NULL DEFAULT 'other',
+    name       TEXT NOT NULL DEFAULT '',
+    weight     REAL NOT NULL DEFAULT 0,
+    calories   REAL NOT NULL DEFAULT 0,
+    protein    REAL NOT NULL DEFAULT 0,
+    fat        REAL NOT NULL DEFAULT 0,
+    carbs      REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+
+CREATE TABLE IF NOT EXISTS nutrition_targets (
+    user_id  INTEGER PRIMARY KEY,
+    calories REAL NOT NULL DEFAULT 0,
+    protein  REAL NOT NULL DEFAULT 0,
+    fat      REAL NOT NULL DEFAULT 0,
+    carbs    REAL NOT NULL DEFAULT 0,
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+
+-- Долги
+CREATE TABLE IF NOT EXISTS debts (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL,
+    counterparty TEXT NOT NULL,
+    amount       INTEGER NOT NULL,
+    direction    TEXT NOT NULL DEFAULT 'owed_to_me',
+    status       TEXT NOT NULL DEFAULT 'open',
+    due_date     TEXT,
+    note         TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL,
+    closed_at    TEXT,
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_user_created ON transactions(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_transactions_user_deleted ON transactions(user_id, is_deleted);
 CREATE INDEX IF NOT EXISTS idx_habit_logs_user_date ON habit_logs(user_id, log_date);
 CREATE INDEX IF NOT EXISTS idx_categories_user ON categories(user_id, type);
 CREATE INDEX IF NOT EXISTS idx_notification_log_lookup ON notification_log(user_id, key, period);
+CREATE INDEX IF NOT EXISTS idx_nutrition_user_date ON nutrition_log(user_id, log_date);
+CREATE INDEX IF NOT EXISTS idx_debts_user_status ON debts(user_id, status);
 """
 
 

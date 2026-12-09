@@ -1,6 +1,6 @@
-"""Распознавание чеков (GigaChat Vision).
+"""Распознавание изображений (GigaChat Vision): чеки и еда/КБЖУ.
 
-Протокол `ReceiptRecognizer` с реализациями:
+Протокол `ImageRecognizer` с реализациями:
 - `NullRecognizer` — заглушка (Vision выключен, по умолчанию);
 - `GigaChatVisionRecognizer` — реальный вызов GigaChat (lazy import httpx).
 
@@ -9,7 +9,8 @@
 - изображение сначала загружается в хранилище (`POST /files`, purpose=general),
   затем передаётся в `chat/completions` через `attachments: [file_id]`;
 - для изображений нужны модели с vision (GigaChat-3-Ultra / -2-Max / -Pro);
-- структурированный ответ получаем через function calling (строгий JSON).
+- тип изображения (чек или еда) модель определяет сама через function calling
+  (`function_call="auto"`): вызывается либо `extract_receipt`, либо `extract_food`.
 """
 
 from __future__ import annotations
@@ -27,35 +28,54 @@ logger = get_logger(__name__)
 
 GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 
-RECEIPT_PROMPT = (
-    "Ты — ассистент учёта расходов. На изображении кассовый чек. "
-    "Извлеки итоговую сумму и список позиций, вызвав функцию extract_receipt."
+RECOGNITION_PROMPT = (
+    "Определи содержимое изображения. "
+    "Если это кассовый чек — вызови функцию extract_receipt. "
+    "Если это еда или блюдо — вызови функцию extract_food. "
+    "Если на изображении ни чек, ни еда — не вызывай функции, а коротко ответь текстом."
 )
 
-RECEIPT_FUNCTIONS = [
-    {
-        "name": "extract_receipt",
-        "description": "Вернуть итоговую сумму и список позиций кассового чека",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "total": {"type": "number", "description": "Итоговая сумма в рублях"},
+RECEIPT_FUNCTION = {
+    "name": "extract_receipt",
+    "description": "Вернуть итоговую сумму и список позиций кассового чека",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "total": {"type": "number", "description": "Итоговая сумма в рублях"},
+            "items": {
+                "type": "array",
                 "items": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "name": {"type": "string", "description": "Название позиции"},
-                            "price": {"type": "number", "description": "Цена позиции в рублях"},
-                        },
-                        "required": ["name", "price"],
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Название позиции"},
+                        "price": {"type": "number", "description": "Цена позиции в рублях"},
                     },
+                    "required": ["name", "price"],
                 },
             },
-            "required": ["total"],
         },
-    }
-]
+        "required": ["total"],
+    },
+}
+
+FOOD_FUNCTION = {
+    "name": "extract_food",
+    "description": "Вернуть данные о блюде/еде на фото с оценкой КБЖУ",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "dish": {"type": "string", "description": "Название блюда"},
+            "weight": {"type": "number", "description": "Примерный вес порции, граммы"},
+            "calories": {"type": "number", "description": "Калорийность, ккал"},
+            "protein": {"type": "number", "description": "Белки, г"},
+            "fat": {"type": "number", "description": "Жиры, г"},
+            "carbs": {"type": "number", "description": "Углеводы, г"},
+        },
+        "required": ["dish"],
+    },
+}
+
+RECOGNITION_FUNCTIONS = [RECEIPT_FUNCTION, FOOD_FUNCTION]
 
 
 @dataclass
@@ -73,26 +93,48 @@ class ReceiptResult:
     error: str | None = None
 
 
-@runtime_checkable
-class ReceiptRecognizer(Protocol):
-    """Интерфейс распознавателя чеков."""
+@dataclass
+class FoodResult:
+    dish: str
+    weight: float = 0.0
+    calories: float = 0.0
+    protein: float = 0.0
+    fat: float = 0.0
+    carbs: float = 0.0
 
-    async def recognize(self, image_bytes: bytes) -> ReceiptResult:
+
+@dataclass
+class VisionResult:
+    """Результат распознавания изображения: чек либо еда."""
+
+    available: bool
+    kind: str = "unknown"  # "receipt" | "food" | "unknown"
+    receipt: ReceiptResult | None = None
+    food: FoodResult | None = None
+    raw: str = ""
+    error: str | None = None
+
+
+@runtime_checkable
+class ImageRecognizer(Protocol):
+    """Интерфейс распознавателя изображений."""
+
+    async def recognize(self, image_bytes: bytes) -> VisionResult:
         ...
 
 
 class NullRecognizer:
     """Заглушка: распознавание недоступно."""
 
-    async def recognize(self, image_bytes: bytes) -> ReceiptResult:
-        return ReceiptResult(
+    async def recognize(self, image_bytes: bytes) -> VisionResult:
+        return VisionResult(
             available=False,
-            error="Распознавание чеков отключено (VISION_ENABLED=false).",
+            error="Распознавание отключено (VISION_ENABLED=false).",
         )
 
 
 def _parse_receipt_json(content: str) -> dict:
-    """Достать JSON-объект из ответа модели (в т.ч. из ```json ... ```)."""
+    """Достать JSON-объект из текстового ответа модели (в т.ч. из ```json ... ```)."""
     text = (content or "").strip()
     if text.startswith("```"):
         text = text.strip("`").strip()
@@ -105,38 +147,43 @@ def _parse_receipt_json(content: str) -> dict:
     return json.loads(text)
 
 
-def _function_arguments(message: dict):
-    """Достать `arguments` вызова функции.
+def _function_call(message: dict) -> tuple[str | None, object]:
+    """Достать имя и `arguments` вызванной функции.
 
-    Поддерживаем оба формата: legacy `function_call.arguments` (GigaChat)
-    и OpenAI-совместимый `tool_calls[*].function.arguments`.
+    Поддерживаем оба формата: legacy `function_call` (GigaChat)
+    и OpenAI-совместимый `tool_calls[*].function`.
     """
-    args = (message.get("function_call") or {}).get("arguments")
+    call = message.get("function_call") or {}
+    name = call.get("name")
+    args = call.get("arguments")
     if args:
-        return args
+        return name, args
     for tool_call in message.get("tool_calls") or []:
-        args = (tool_call.get("function") or {}).get("arguments")
-        if args:
-            return args
-    return None
+        fn = tool_call.get("function") or {}
+        if fn.get("arguments"):
+            return fn.get("name"), fn.get("arguments")
+    return name, None
 
 
-def _extract_receipt_data(message: dict) -> dict:
-    """Достать данные чека из ответа модели.
+def _extract_vision_data(message: dict) -> tuple[str, dict]:
+    """Определить тип (`receipt`/`food`) и достать данные из ответа модели.
 
-    Порядок: `function_call.arguments` / `tool_calls[*].function.arguments`
-    (строгий JSON — объект или строка), иначе — разбор `content`.
-    При полностью пустом ответе бросаем информативную ошибку.
+    Приоритет — `function_call` (имя функции задаёт тип). Если его нет,
+    разбираем `content` как JSON и определяем тип по ключам.
     """
-    args = _function_arguments(message)
-    if args:
-        if isinstance(args, str):
-            return json.loads(args)
-        return dict(args)
-    content = message.get("content") or ""
-    if not content.strip():
-        raise ValueError(f"Пустой ответ модели: {message!r}")
-    return _parse_receipt_json(content)
+    name, args = _function_call(message)
+    if args is None:
+        content = message.get("content") or ""
+        if not content.strip():
+            raise ValueError(f"Пустой ответ модели: {message!r}")
+        data = _parse_receipt_json(content)
+        kind = "food" if ("dish" in data and "items" not in data) else "receipt"
+        return kind, data
+
+    data = json.loads(args) if isinstance(args, str) else dict(args)
+    if name == "extract_food" or ("dish" in data and "items" not in data):
+        return "food", data
+    return "receipt", data
 
 
 def _to_float(value: object) -> float:
@@ -150,7 +197,7 @@ def _to_float(value: object) -> float:
     if value is None:
         return 0.0
     text = str(value).strip()
-    for token in ("\u00a0", " ", "₽", "руб.", "руб", "р.", "RUB"):
+    for token in ("\u00a0", " ", "₽", "руб.", "руб", "р.", "RUB", "ккал", "г"):
         text = text.replace(token, "")
     text = text.replace(",", ".")
     try:
@@ -159,8 +206,32 @@ def _to_float(value: object) -> float:
         return 0.0
 
 
+def _build_receipt(data: dict) -> ReceiptResult:
+    items = [
+        ReceiptItem(name=str(item.get("name", "")), price=_to_float(item.get("price")))
+        for item in data.get("items", [])
+    ]
+    return ReceiptResult(
+        available=True,
+        total=_to_float(data.get("total")),
+        items=items,
+        raw=json.dumps(data, ensure_ascii=False),
+    )
+
+
+def _build_food(data: dict) -> FoodResult:
+    return FoodResult(
+        dish=str(data.get("dish", "") or "").strip(),
+        weight=_to_float(data.get("weight")),
+        calories=_to_float(data.get("calories")),
+        protein=_to_float(data.get("protein")),
+        fat=_to_float(data.get("fat")),
+        carbs=_to_float(data.get("carbs")),
+    )
+
+
 class GigaChatVisionRecognizer:
-    """Распознавание чека через GigaChat Vision (Сбер)."""
+    """Распознавание изображений через GigaChat Vision (Сбер)."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -199,7 +270,7 @@ class GigaChatVisionRecognizer:
         return self._token
 
     async def _upload(self, client, token: str, image_bytes: bytes) -> str:
-        files = {"file": ("receipt.jpg", image_bytes, "image/jpeg")}
+        files = {"file": ("image.jpg", image_bytes, "image/jpeg")}
         data = {"purpose": "general"}
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         response = await client.post(f"{self._base_url}/files", headers=headers, files=files, data=data)
@@ -213,9 +284,9 @@ class GigaChatVisionRecognizer:
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             )
         except Exception as exc:  # noqa: BLE001
-            logger.debug("Не удалось удалить файл чека %s: %s", file_id, exc)
+            logger.debug("Не удалось удалить файл %s: %s", file_id, exc)
 
-    async def recognize(self, image_bytes: bytes) -> ReceiptResult:
+    async def recognize(self, image_bytes: bytes) -> VisionResult:
         import httpx  # lazy import
 
         raw_body = ""
@@ -227,6 +298,7 @@ class GigaChatVisionRecognizer:
                 file_id = await self._upload(client, token, image_bytes)
                 headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
                 data: dict | None = None
+                kind = "unknown"
                 last_error: Exception | None = None
                 # Модель изредка отвечает пустым сообщением — делаем один повтор.
                 for _ in range(2):
@@ -234,10 +306,10 @@ class GigaChatVisionRecognizer:
                         "model": self.settings.gigachat_model,
                         "temperature": 0,
                         "messages": [
-                            {"role": "user", "content": RECEIPT_PROMPT, "attachments": [file_id]}
+                            {"role": "user", "content": RECOGNITION_PROMPT, "attachments": [file_id]}
                         ],
-                        "functions": RECEIPT_FUNCTIONS,
-                        "function_call": {"name": "extract_receipt"},
+                        "functions": RECOGNITION_FUNCTIONS,
+                        "function_call": "auto",
                     }
                     response = await client.post(
                         f"{self._base_url}/chat/completions", headers=headers, json=payload
@@ -246,7 +318,7 @@ class GigaChatVisionRecognizer:
                     raw_body = response.text
                     message = response.json()["choices"][0]["message"]
                     try:
-                        data = _extract_receipt_data(message)
+                        kind, data = _extract_vision_data(message)
                         break
                     except Exception as exc:  # noqa: BLE001
                         last_error = exc
@@ -256,24 +328,20 @@ class GigaChatVisionRecognizer:
             if data is None:
                 raise last_error or ValueError("Не удалось разобрать ответ модели")
 
-            items = [
-                ReceiptItem(name=str(item.get("name", "")), price=_to_float(item.get("price")))
-                for item in data.get("items", [])
-            ]
-            return ReceiptResult(
-                available=True,
-                total=_to_float(data.get("total")),
-                items=items,
-                raw=json.dumps(data, ensure_ascii=False),
+            raw = json.dumps(data, ensure_ascii=False)
+            if kind == "food":
+                return VisionResult(available=True, kind="food", food=_build_food(data), raw=raw)
+            return VisionResult(
+                available=True, kind="receipt", receipt=_build_receipt(data), raw=raw
             )
         except Exception as exc:  # noqa: BLE001
             if raw_body:
                 logger.warning("Сырой ответ GigaChat: %s", raw_body[:2000])
-            logger.warning("Ошибка распознавания чека: %s: %r", type(exc).__name__, exc)
-            return ReceiptResult(available=False, error=f"{type(exc).__name__}: {exc}")
+            logger.warning("Ошибка распознавания: %s: %r", type(exc).__name__, exc)
+            return VisionResult(available=False, error=f"{type(exc).__name__}: {exc}")
 
 
-def get_recognizer(settings: Settings | None = None) -> ReceiptRecognizer:
+def get_recognizer(settings: Settings | None = None) -> ImageRecognizer:
     """Фабрика распознавателя по конфигу."""
     settings = settings or get_settings()
     if settings.vision_enabled and settings.gigachat_credentials:

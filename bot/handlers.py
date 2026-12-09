@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 
 from aiogram import F, Router
@@ -11,7 +12,7 @@ from aiogram.types import CallbackQuery, Message
 from core.config import get_settings
 from core.database import get_db
 from core.logging import get_logger
-from modules import finance, habits, media_stub
+from modules import finance, habits, media_stub, nutrition
 from bot import keyboards, notifications
 
 logger = get_logger(__name__)
@@ -24,8 +25,10 @@ HELP_TEXT = (
     "• <code>350 кофе</code> — расход\n"
     "• <code>+50000 аванс</code> — доход\n"
     "• <code>1500.50 такси</code> — с копейками\n\n"
+    "📷 Пришлите фото чека или еды — распознаю и запишу автоматически.\n\n"
     "Команды:\n"
     "/today — сводка на сегодня\n"
+    "/debts — долги\n"
     "/report — отчёт за месяц в Excel\n"
     "/help — эта справка\n\n"
     "Полный дашборд — в Mini App."
@@ -97,6 +100,31 @@ async def cmd_report(message: Message) -> None:
     await message.answer_document(document, caption="📊 Отчёт за месяц")
 
 
+@router.message(Command("debts"))
+async def cmd_debts(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await _ensure_user(message)
+    await message.answer(_format_debts(await finance.get_debts(message.from_user.id)))
+
+
+def _format_debts(debts: list[dict]) -> str:
+    if not debts:
+        return "💳 Долгов нет."
+    lines = ["💳 <b>Долги</b>", ""]
+    for debt in debts:
+        who = "мне должны" if debt["direction"] == finance.DEBT_OWED_TO_ME else "я должен"
+        mark = "✅" if debt["status"] == "closed" else "•"
+        line = (
+            f"{mark} {html.escape(debt['counterparty'])} — "
+            f"{finance.format_money(int(debt['amount']))} ({who})"
+        )
+        if debt.get("due_date"):
+            line += f" · до {debt['due_date']}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 @router.message(F.text & ~F.text.startswith("/"))
 async def handle_text(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
@@ -126,6 +154,57 @@ async def handle_text(message: Message) -> None:
     await _maybe_alert_limits(message.from_user.id, message)
 
 
+async def _handle_receipt(message: Message, receipt: media_stub.ReceiptResult) -> None:
+    amount_cents = int(round(receipt.total * 100))
+    comment = "Чек"
+    category_id = await finance.resolve_category(message.from_user.id, comment, finance.EXPENSE)
+    receipt_json = json.dumps(
+        {"total": receipt.total, "items": [i.__dict__ for i in receipt.items]},
+        ensure_ascii=False,
+    )
+    tx_id = await finance.add_transaction(
+        message.from_user.id, finance.EXPENSE, amount_cents, category_id, comment, receipt_json
+    )
+    lines = [f"🧾 Чек распознан: <b>{finance.format_money(amount_cents)}</b>"]
+    if receipt.items:
+        lines.append(f"Позиций: {len(receipt.items)}")
+        for item in receipt.items[:10]:
+            price = finance.format_money(int(round(item.price * 100)))
+            lines.append(f"• {html.escape(item.name)} — {price}")
+        if len(receipt.items) > 10:
+            lines.append(f"…и ещё {len(receipt.items) - 10}")
+    await message.answer("\n".join(lines), reply_markup=keyboards.transaction_actions(tx_id))
+    await _maybe_alert_limits(message.from_user.id, message)
+
+
+async def _handle_food(message: Message, food: media_stub.FoodResult) -> None:
+    name = food.dish or "Приём пищи"
+    entry_id = await nutrition.add_entry(
+        message.from_user.id,
+        name,
+        food.calories,
+        food.protein,
+        food.fat,
+        food.carbs,
+        weight=food.weight,
+    )
+    summary = await nutrition.day_summary(message.from_user.id)
+    totals = summary["totals"]
+    macros = (
+        f"🔥 {food.calories:.0f} ккал · Б {food.protein:.0f} · "
+        f"Ж {food.fat:.0f} · У {food.carbs:.0f}"
+    )
+    if food.weight:
+        macros += f" · {food.weight:.0f} г"
+    text = (
+        f"🍽 <b>{html.escape(name)}</b>\n"
+        f"{macros}\n\n"
+        f"За сегодня: <b>{totals['calories']:.0f} ккал</b> "
+        f"(Б {totals['protein']:.0f} / Ж {totals['fat']:.0f} / У {totals['carbs']:.0f})"
+    )
+    await message.answer(text, reply_markup=keyboards.nutrition_actions(entry_id))
+
+
 @router.message(F.photo)
 async def handle_photo(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
@@ -135,7 +214,7 @@ async def handle_photo(message: Message) -> None:
     recognizer = media_stub.get_recognizer()
     if isinstance(recognizer, media_stub.NullRecognizer):
         await message.answer(
-            "📷 Распознавание чеков пока отключено. Введите сумму вручную, например: "
+            "📷 Распознавание по фото пока отключено. Введите сумму вручную, например: "
             "<code>350 продукты</code>."
         )
         return
@@ -144,23 +223,16 @@ async def handle_photo(message: Message) -> None:
     buffer = await message.bot.download(photo)
     result = await recognizer.recognize(buffer.getvalue() if buffer else b"")
     if not result.available:
-        await message.answer(f"📷 Не удалось распознать чек: {result.error}")
+        await message.answer(f"📷 Не удалось распознать: {result.error}")
         return
 
-    amount_cents = int(round(result.total * 100))
-    comment = "Чек"
-    category_id = await finance.resolve_category(message.from_user.id, comment, finance.EXPENSE)
-    receipt_json = json.dumps(
-        {"total": result.total, "items": [i.__dict__ for i in result.items]}, ensure_ascii=False
-    )
-    tx_id = await finance.add_transaction(
-        message.from_user.id, finance.EXPENSE, amount_cents, category_id, comment, receipt_json
-    )
-    await message.answer(
-        f"🧾 Чек распознан: <b>{finance.format_money(amount_cents)}</b>\n"
-        f"Позиций: {len(result.items)}",
-        reply_markup=keyboards.transaction_actions(tx_id),
-    )
+    if result.kind == "food" and result.food is not None:
+        await _handle_food(message, result.food)
+        return
+    if result.receipt is not None:
+        await _handle_receipt(message, result.receipt)
+        return
+    await message.answer("📷 Не удалось распознать изображение.")
 
 
 # --------------------------- Callback-кнопки ---------------------------
@@ -223,3 +295,12 @@ async def on_recurring_pay(callback: CallbackQuery) -> None:
             await callback.message.edit_reply_markup(reply_markup=None)
     else:
         await callback.answer("Платёж не найден")
+
+
+@router.callback_query(F.data.startswith("nut:del:"))
+async def on_nutrition_delete(callback: CallbackQuery) -> None:
+    entry_id = int(callback.data.split(":")[2])
+    ok = await nutrition.delete_entry(callback.from_user.id, entry_id)
+    await callback.answer("Запись удалена" if ok else "Не найдено")
+    if ok and callback.message:
+        await callback.message.edit_reply_markup(reply_markup=None)

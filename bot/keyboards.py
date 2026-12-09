@@ -17,6 +17,7 @@ from aiogram.types import (
 #   habit:snooze:<habit_id>
 #   habit:skip:<habit_id>:<log_date>
 #   rec:pay:<recurring_id>
+#   nut:del:<entry_id>
 
 
 def transaction_actions(transaction_id: int) -> InlineKeyboardMarkup:
@@ -28,6 +29,15 @@ def transaction_actions(transaction_id: int) -> InlineKeyboardMarkup:
                     text="↩️ Отменить запись", callback_data=f"tx:cancel:{transaction_id}"
                 )
             ]
+        ]
+    )
+
+
+def nutrition_actions(entry_id: int) -> InlineKeyboardMarkup:
+    """Кнопка удаления записи о приёме пищи."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🗑 Удалить запись", callback_data=f"nut:del:{entry_id}")]
         ]
     )
 

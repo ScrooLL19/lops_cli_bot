@@ -1,10 +1,15 @@
-"""Тесты парсинга ответа GigaChat Vision (без сетевых вызовов)."""
+"""Тесты разбора ответа GigaChat Vision (без сетевых вызовов)."""
 
 from __future__ import annotations
 
 import pytest
 
-from modules.media_stub import _extract_receipt_data, _parse_receipt_json, _to_float
+from modules.media_stub import (
+    _build_food,
+    _extract_vision_data,
+    _parse_receipt_json,
+    _to_float,
+)
 
 
 def test_parse_plain_json() -> None:
@@ -26,32 +31,80 @@ def test_parse_json_with_leading_text() -> None:
     assert data["total"] == 42
 
 
-def test_extract_receipt_data_from_function_call_object() -> None:
+def test_extract_receipt_from_function_call() -> None:
     message = {
         "function_call": {
             "name": "extract_receipt",
             "arguments": {"total": 300, "items": [{"name": "Хлеб", "price": 45}]},
         }
     }
-    data = _extract_receipt_data(message)
+    kind, data = _extract_vision_data(message)
+    assert kind == "receipt"
     assert data["total"] == 300
     assert data["items"][0]["name"] == "Хлеб"
 
 
-def test_extract_receipt_data_from_function_call_string() -> None:
-    message = {"function_call": {"arguments": '{"total": 5, "items": []}'}}
-    assert _extract_receipt_data(message)["total"] == 5
+def test_extract_food_from_function_call() -> None:
+    message = {
+        "function_call": {
+            "name": "extract_food",
+            "arguments": {"dish": "Овсянка", "calories": 320, "protein": 12},
+        }
+    }
+    kind, data = _extract_vision_data(message)
+    assert kind == "food"
+    assert data["dish"] == "Овсянка"
 
 
-def test_extract_receipt_data_fallback_to_content() -> None:
-    message = {"content": '{"total": 9, "items": []}'}
-    assert _extract_receipt_data(message)["total"] == 9
+def test_extract_food_from_tool_calls_string() -> None:
+    message = {
+        "content": "",
+        "tool_calls": [
+            {
+                "function": {
+                    "name": "extract_food",
+                    "arguments": '{"dish": "Салат", "calories": 150}',
+                }
+            }
+        ],
+    }
+    kind, data = _extract_vision_data(message)
+    assert kind == "food"
+    assert data["calories"] == 150
+
+
+def test_extract_fallback_to_content_by_keys() -> None:
+    kind, data = _extract_vision_data({"content": '{"dish": "Суп", "calories": 90}'})
+    assert kind == "food"
+    assert data["dish"] == "Суп"
+
+    kind2, data2 = _extract_vision_data({"content": '{"total": 9, "items": []}'})
+    assert kind2 == "receipt"
+    assert data2["total"] == 9
+
+
+def test_extract_empty_raises() -> None:
+    with pytest.raises(ValueError):
+        _extract_vision_data({"content": ""})
+
+
+def test_build_food_russian_numbers() -> None:
+    food = _build_food(
+        {"dish": "Борщ", "weight": "250 г", "calories": "1 234,5", "protein": "5", "fat": "3,2"}
+    )
+    assert food.dish == "Борщ"
+    assert food.weight == 250
+    assert food.calories == 1234.5
+    assert food.protein == 5
+    assert food.fat == 3.2
+    assert food.carbs == 0.0
 
 
 def test_to_float_russian_format() -> None:
     assert _to_float("1 234,56") == 1234.56
     assert _to_float("1 234,56 ₽") == 1234.56
     assert _to_float("1\u00a0234,56 руб.") == 1234.56
+    assert _to_float("320 ккал") == 320
 
 
 def test_to_float_plain_and_invalid() -> None:
@@ -59,25 +112,3 @@ def test_to_float_plain_and_invalid() -> None:
     assert _to_float("250.5") == 250.5
     assert _to_float(None) == 0.0
     assert _to_float("abc") == 0.0
-
-
-def test_extract_receipt_data_from_tool_calls() -> None:
-    message = {
-        "content": "",
-        "tool_calls": [
-            {
-                "function": {
-                    "name": "extract_receipt",
-                    "arguments": '{"total": 77, "items": [{"name": "Сыр", "price": 77}]}',
-                }
-            }
-        ],
-    }
-    data = _extract_receipt_data(message)
-    assert data["total"] == 77
-    assert data["items"][0]["name"] == "Сыр"
-
-
-def test_extract_receipt_data_empty_raises() -> None:
-    with pytest.raises(ValueError):
-        _extract_receipt_data({"content": ""})

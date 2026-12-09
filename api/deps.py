@@ -5,7 +5,10 @@ from __future__ import annotations
 from fastapi import Depends, Header, HTTPException, status
 
 from core.config import get_settings
+from core.logging import get_logger
 from core.security import AuthError, TelegramUser, authenticate
+
+logger = get_logger(__name__)
 
 
 async def get_current_user(
@@ -16,6 +19,13 @@ async def get_current_user(
     try:
         return authenticate(x_telegram_init_data, settings)
     except AuthError as exc:
+        has_data = bool(x_telegram_init_data)
+        logger.warning(
+            "initData отклонён: %s (получено данных: %s, длина: %d)",
+            exc,
+            has_data,
+            len(x_telegram_init_data or ""),
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
 
 

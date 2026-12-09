@@ -1,7 +1,7 @@
 /* LOPS — фронтенд Mini App (Vanilla JS, SVG-графики, UX-фишки) */
 
 let tg = window.Telegram?.WebApp || null;
-const state = { tab: "today", me: null, categories: [], habits: [] };
+const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null };
 
 // telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и подключается
 // синхронно в index.html — это убирает зависимость от доступности telegram.org.
@@ -52,6 +52,15 @@ function toast(msg, isError = false) {
   el.classList.remove("hidden");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
+}
+
+function confirmDialog(message, onConfirm) {
+  // В WebView Telegram нативный confirm() часто недоступен — используем tg.showConfirm.
+  if (tg?.showConfirm) {
+    tg.showConfirm(message, (ok) => { if (ok) onConfirm(); });
+  } else if (window.confirm(message)) {
+    onConfirm();
+  }
 }
 
 function initDataFromHash() {
@@ -167,19 +176,32 @@ function renderTrend(points) {
 }
 
 function renderCalendar(cal) {
-  const statusClass = { done: "done", skipped: "skipped", frozen: "frozen", relapse: "relapse" };
-  const habit = cal.habits[0];
-  if (!habit) { $("#calendar").innerHTML = '<div class="muted">Нет привычек</div>'; return; }
+  const statusClass = { done: "done", skipped: "skipped", frozen: "frozen", relapse: "relapse", missed: "missed" };
+  if (!cal.habits || !cal.habits.length) { $("#calendar").innerHTML = '<div class="muted">Нет привычек</div>'; return; }
+  const habit = cal.habits.find((h) => h.id === state.selectedHabitId) || cal.habits[0];
   const logs = habit.logs || {};
+  const now = new Date();
+  const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const isDaily = habit.schedule_type === "daily";
+  const sched = Array.isArray(habit.schedule_value) ? habit.schedule_value : [0, 1, 2, 3, 4, 5, 6];
   let cells = "";
   for (let d = 1; d <= cal.days; d++) {
+    const dt = new Date(cal.year, cal.month - 1, d);
     const key = `${cal.year}-${String(cal.month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    const st = logs[key];
+    let st = logs[key];
+    // Для ежедневных привычек прошлые запланированные, но не отмеченные дни — «пропуск».
+    if (!st && isDaily && dt < todayMid && sched.includes((dt.getDay() + 6) % 7)) st = "missed";
     cells += `<div class="cal-cell ${statusClass[st] || ""}">${d}</div>`;
   }
   $("#calendar").innerHTML = `
-    <div class="muted" style="margin-bottom:6px">${esc(habit.icon)} ${esc(habit.title)}</div>
-    <div class="calendar">${cells}</div>`;
+    <div class="muted" style="margin-bottom:6px">${esc(habit.icon)} ${esc(habit.title)} — нажмите привычку выше, чтобы переключить</div>
+    <div class="calendar">${cells}</div>
+    <div class="legend cal-legend">
+      <span class="item"><span class="dot" style="background:var(--success)"></span>выполнено</span>
+      <span class="item"><span class="dot" style="background:var(--accent)"></span>заморожено</span>
+      <span class="item"><span class="dot" style="background:var(--muted)"></span>пропущено</span>
+      <span class="item"><span class="dot" style="background:var(--danger)"></span>пропуск / срыв</span>
+    </div>`;
 }
 
 /* --------------------------- Вкладки --------------------------- */
@@ -277,18 +299,37 @@ async function renderFinance() {
 
 /* --------------------------- Привычки --------------------------- */
 
+function habitSubtitle(h) {
+  const parts = [];
+  if (h.habit_type === "counter") parts.push(`цель ${h.target_value}${h.unit ? " " + h.unit : ""}`);
+  else if (h.habit_type === "avoid") parts.push("негативная");
+  else parts.push("да / нет");
+  if (h.streak) parts.push(`🔥${h.streak}`);
+  return parts.join(" · ");
+}
+
 async function renderHabits() {
   const [habits, calendar] = await Promise.all([api("/api/habits"), api("/api/habits/calendar")]);
   state.habits = habits;
+  if (!habits.some((h) => h.id === state.selectedHabitId)) {
+    state.selectedHabitId = habits.length ? habits[0].id : null;
+  }
   $("#habits-list").innerHTML = habits.length ? habits.map((h) => `
-    <div class="list-item">
+    <div class="list-item habit-row${h.id === state.selectedHabitId ? " selected" : ""}" data-select="${h.id}">
       <div class="grow"><div class="title">${esc(h.icon)} ${esc(h.title)}</div>
-      <div class="sub">${h.habit_type}${h.unit ? " · " + esc(h.unit) : ""} ${h.streak ? `· 🔥${h.streak}` : ""}</div></div>
-      ${h.habit_type === "counter" ? `<button class="icon" data-step="${h.id}">➕</button>` : ""}
-      <button class="icon" data-log="${h.id}">✔️</button>
+      <div class="sub">${habitSubtitle(h)}</div></div>
+      ${h.habit_type === "counter" ? `<button class="icon" data-step="${h.id}" title="Шаг">➕</button>` : ""}
+      <button class="icon" data-log="${h.id}" title="Отметить">✔️</button>
+      <button class="icon" data-edit="${h.id}" title="Изменить">✏️</button>
+      <button class="icon danger" data-del="${h.id}" title="Удалить">🗑</button>
     </div>`).join("") : '<div class="muted">Привычек пока нет</div>';
   renderCalendar(calendar);
 
+  $$("#habits-list .habit-row").forEach((row) => row.addEventListener("click", (e) => {
+    if (e.target.closest("button")) return;
+    state.selectedHabitId = Number(row.dataset.select);
+    renderHabits();
+  }));
   $$("#habits-list [data-log]").forEach((b) => b.addEventListener("click", async () => {
     await api(`/api/habits/${b.dataset.log}/log`, { method: "POST", body: JSON.stringify({ status: "done" }) });
     haptic("medium"); toast("Отмечено"); renderHabits();
@@ -296,6 +337,19 @@ async function renderHabits() {
   $$("#habits-list [data-step]").forEach((b) => b.addEventListener("click", async () => {
     await api(`/api/habits/${b.dataset.step}/step`, { method: "POST", body: JSON.stringify({}) });
     haptic("light"); toast("Шаг добавлен"); renderHabits();
+  }));
+  $$("#habits-list [data-edit]").forEach((b) => b.addEventListener("click", () => {
+    const h = state.habits.find((x) => x.id === Number(b.dataset.edit));
+    if (h) openHabitSheet(h);
+  }));
+  $$("#habits-list [data-del]").forEach((b) => b.addEventListener("click", () => {
+    const h = state.habits.find((x) => x.id === Number(b.dataset.del));
+    if (!h) return;
+    confirmDialog(`Удалить привычку «${h.title}»?`, async () => {
+      await api(`/api/habits/${h.id}`, { method: "DELETE" });
+      if (state.selectedHabitId === h.id) state.selectedHabitId = null;
+      haptic("medium"); toast("Привычка удалена"); renderHabits();
+    });
   }));
 }
 
@@ -316,53 +370,133 @@ async function renderSettings() {
 
 /* --------------------------- Обработчики --------------------------- */
 
-function openHabitSheet() {
-  $("#sheet-title").textContent = "Новая привычка";
+function openHabitSheet(habit = null) {
+  const h = habit || {};
+  const isEdit = !!habit;
+  const ICONS = ["✅", "💧", "🏃", "📚", "🧘", "😴", "🥗", "🚭", "💪", "🎯", "🎸", "🧹"];
+  let chosenIcon = h.icon || "✅";
+  $("#sheet-title").textContent = isEdit ? "Изменить привычку" : "Новая привычка";
   $("#sheet-content").innerHTML = `
     <form id="habit-form" class="col">
       <label>Название
-        <input id="hb-title" type="text" placeholder="Например, Чтение" required>
+        <input id="hb-title" type="text" value="${esc(h.title || "")}" placeholder="Например, Выпить воды" required>
       </label>
-      <label>Иконка (эмодзи)
-        <input id="hb-icon" type="text" value="✅" maxlength="4">
-      </label>
+      <div class="field-label">Иконка</div>
+      <div class="icon-picker">
+        ${ICONS.map((ic) => `<button type="button" class="icon-opt${ic === chosenIcon ? " active" : ""}" data-icon="${ic}">${ic}</button>`).join("")}
+      </div>
       <label>Тип
         <select id="hb-type">
           <option value="boolean">Да / Нет</option>
-          <option value="counter">Счётчик</option>
+          <option value="counter">Счётчик (цель за день)</option>
           <option value="avoid">Избегать (негативная)</option>
         </select>
       </label>
-      <label>Цель за день
-        <input id="hb-target" type="number" min="1" value="1">
-      </label>
-      <label>Единица измерения
-        <input id="hb-unit" type="text" placeholder="напр. раз, стр, мл">
-      </label>
-      <button type="submit" class="primary">Создать привычку</button>
+      <div id="hb-counter" class="col">
+        <label>Цель за день
+          <input id="hb-target" type="number" min="1" value="${h.target_value || 1}">
+        </label>
+        <label>Единица измерения
+          <input id="hb-unit" type="text" value="${esc(h.unit || "")}" placeholder="напр. раз, мл, стр">
+        </label>
+      </div>
+      <button type="submit" class="primary">${isEdit ? "Сохранить" : "Создать привычку"}</button>
     </form>`;
   $("#sheet").classList.remove("hidden");
+
+  const typeSel = $("#hb-type");
+  typeSel.value = h.habit_type || "boolean";
+  const syncFields = () => $("#hb-counter").classList.toggle("hidden", typeSel.value !== "counter");
+  syncFields();
+  typeSel.addEventListener("change", syncFields);
+  $$("#habit-form .icon-opt").forEach((b) => b.addEventListener("click", () => {
+    chosenIcon = b.dataset.icon;
+    $$("#habit-form .icon-opt").forEach((x) => x.classList.toggle("active", x === b));
+  }));
+
   $("#habit-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    await api("/api/habits", {
+    const payload = { title: $("#hb-title").value, icon: chosenIcon, habit_type: typeSel.value };
+    if (typeSel.value === "counter") {
+      payload.target_value = parseInt($("#hb-target").value, 10) || 1;
+      payload.unit = $("#hb-unit").value;
+    }
+    if (isEdit) {
+      await api(`/api/habits/${habit.id}`, { method: "PATCH", body: JSON.stringify(payload) });
+    } else {
+      await api("/api/habits", { method: "POST", body: JSON.stringify(payload) });
+    }
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast(isEdit ? "Привычка обновлена" : "Привычка создана");
+    await renderHabits();
+  });
+}
+
+async function openRecurringManageSheet() {
+  const items = await api("/api/recurring");
+  $("#sheet-title").textContent = "Регулярные платежи";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      ${items.length ? items.map((r) => `
+        <div class="list-item">
+          <div class="grow"><div class="title">${esc(r.title)}</div>
+          <div class="sub">${r.day_of_month} числа · ${r.type === "income" ? "доход" : "расход"}${r.is_active ? "" : " · выключен"}</div></div>
+          <span class="${r.type === "income" ? "amount-income" : "amount-expense"}">${fmt(r.amount)}</span>
+          <button class="icon danger" data-recdel="${r.id}">🗑</button>
+        </div>`).join("") : '<div class="muted">Платежей пока нет. Добавьте первый — бот напомнит о нём автоматически.</div>'}
+      <button id="rec-add" class="primary">➕ Добавить платёж</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $("#rec-add").addEventListener("click", openRecurringSheet);
+  $$("#sheet-content [data-recdel]").forEach((b) => b.addEventListener("click", async () => {
+    await api(`/api/recurring/${b.dataset.recdel}`, { method: "DELETE" });
+    haptic("medium"); toast("Удалено"); openRecurringManageSheet();
+  }));
+}
+
+function openRecurringSheet() {
+  $("#sheet-title").textContent = "Новый платёж";
+  $("#sheet-content").innerHTML = `
+    <form id="rec-form" class="col">
+      <label>Название
+        <input id="rec-title" type="text" placeholder="Напр. Аренда" required>
+      </label>
+      <label>Сумма, ₽
+        <input id="rec-amount" type="number" step="0.01" min="0.01" required>
+      </label>
+      <label>День месяца (1–31)
+        <input id="rec-day" type="number" min="1" max="31" value="1">
+      </label>
+      <label>Тип
+        <select id="rec-type">
+          <option value="expense">Расход</option>
+          <option value="income">Доход</option>
+        </select>
+      </label>
+      <button type="submit" class="primary">Добавить</button>
+    </form>`;
+  $("#sheet").classList.remove("hidden");
+  $("#rec-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/recurring", {
       method: "POST",
       body: JSON.stringify({
-        title: $("#hb-title").value,
-        icon: $("#hb-icon").value || "✅",
-        habit_type: $("#hb-type").value,
-        target_value: parseInt($("#hb-target").value, 10) || 1,
-        unit: $("#hb-unit").value,
+        title: $("#rec-title").value,
+        amount: parseFloat($("#rec-amount").value),
+        day_of_month: parseInt($("#rec-day").value, 10) || 1,
+        type: $("#rec-type").value,
       }),
     });
     $("#sheet").classList.add("hidden");
-    haptic("medium"); toast("Привычка создана");
-    await renderHabits();
+    haptic("medium"); toast("Платёж добавлен");
+    await renderToday();
   });
 }
 
 function setupHandlers() {
   $$(".tabbtn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
-  $("#add-habit-btn").addEventListener("click", openHabitSheet);
+  $("#add-habit-btn").addEventListener("click", () => openHabitSheet());
+  $("#manage-recurring-btn").addEventListener("click", openRecurringManageSheet);
 
   $("#quick-add").addEventListener("submit", async (e) => {
     e.preventDefault();

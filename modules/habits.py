@@ -316,6 +316,9 @@ async def month_calendar(user_id: int, month: str | None = None) -> dict:
                 "id": habit["id"],
                 "title": habit["title"],
                 "icon": habit["icon"],
+                "habit_type": habit["habit_type"],
+                "schedule_type": habit["schedule_type"],
+                "schedule_value": habit["schedule_value"],
                 "logs": {row["log_date"]: row["status"] for row in rows},
             }
         )

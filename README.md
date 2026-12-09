@@ -52,8 +52,11 @@ Web-сервер поднимется на `http://localhost:8080`.
 | `BOT_TOKEN` | Токен бота (@BotFather) |
 | `ALLOWED_USERS` | Белый список ID/@username через запятую |
 | `ADMIN_USER_ID` | ID админа (кнопка обновления); пусто = первый из списка |
-| `WEBAPP_URL` | Публичный HTTPS-адрес Mini App |
+| `WEBAPP_URL` | Публичный HTTPS-адрес Mini App (не нужен при `QUICK_TUNNEL_ENABLED`) |
 | `WEB_HOST` / `WEB_PORT` | Адрес и порт веб-сервера (по умолчанию 0.0.0.0:8080) |
+| `QUICK_TUNNEL_ENABLED` | Публичный HTTPS без аккаунта Cloudflare (`trycloudflare.com`), URL меняется при рестарте |
+| `QUICK_TUNNEL_PROTOCOL` | Протокол cloudflared-туннеля (по умолчанию `http2`) |
+| `CLOUDFLARED_PATH` | Путь к бинарю cloudflared (пусто — скачается автоматически) |
 | `TIMEZONE` | Часовой пояс (по умолчанию Asia/Krasnoyarsk) |
 | `DATABASE_PATH` | Путь к БД (по умолчанию data/lops.db) |
 | `MORNING_TIME` / `EVENING_TIME` | Времена брифинга/чек-ина (по умолчанию 10:00 / 23:00) |

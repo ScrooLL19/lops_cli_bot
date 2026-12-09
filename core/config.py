@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -30,6 +31,13 @@ class Settings(BaseSettings):
     webapp_url: str = ""
     web_host: str = "0.0.0.0"
     web_port: int = 8080
+
+    # --------------------- cloudflared Quick Tunnel ---------------------
+    # Публичный HTTPS-адрес Mini App без аккаунта Cloudflare (trycloudflare.com).
+    # URL меняется при каждом запуске — бот обновляет кнопку меню на лету.
+    quick_tunnel_enabled: bool = False
+    quick_tunnel_protocol: str = "http2"
+    cloudflared_path: str = ""  # пусто = BASE_DIR/cloudflared(.exe)
 
     # --------------------- Common ---------------------
     timezone: str = "Asia/Krasnoyarsk"
@@ -91,6 +99,15 @@ class Settings(BaseSettings):
     def db_path(self) -> Path:
         """Абсолютный путь к файлу БД."""
         path = Path(self.database_path)
+        if not path.is_absolute():
+            path = BASE_DIR / path
+        return path
+
+    @property
+    def cloudflared_bin(self) -> Path:
+        """Путь к бинарю cloudflared (по умолчанию — в каталоге приложения)."""
+        name = "cloudflared.exe" if os.name == "nt" else "cloudflared"
+        path = Path(self.cloudflared_path) if self.cloudflared_path else Path(name)
         if not path.is_absolute():
             path = BASE_DIR / path
         return path

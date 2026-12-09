@@ -8,7 +8,8 @@
 - авторизация через OAuth (ключ авторизации = base64(client_id:client_secret));
 - изображение сначала загружается в хранилище (`POST /files`, purpose=general),
   затем передаётся в `chat/completions` через `attachments: [file_id]`;
-- для изображений нужна модель GigaChat-Pro или GigaChat-Max.
+- для изображений нужны модели с vision (GigaChat-3-Ultra / -2-Max / -Pro);
+- структурированный ответ получаем через function calling (строгий JSON).
 """
 
 from __future__ import annotations
@@ -28,9 +29,33 @@ GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 
 RECEIPT_PROMPT = (
     "Ты — ассистент учёта расходов. На изображении кассовый чек. "
-    "Извлеки итоговую сумму и список позиций. Верни строго JSON без пояснений: "
-    '{"total": <число в рублях>, "items": [{"name": "<название>", "price": <число>}]}'
+    "Извлеки итоговую сумму и список позиций, вызвав функцию extract_receipt."
 )
+
+RECEIPT_FUNCTIONS = [
+    {
+        "name": "extract_receipt",
+        "description": "Вернуть итоговую сумму и список позиций кассового чека",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "total": {"type": "number", "description": "Итоговая сумма в рублях"},
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "description": "Название позиции"},
+                            "price": {"type": "number", "description": "Цена позиции в рублях"},
+                        },
+                        "required": ["name", "price"],
+                    },
+                },
+            },
+            "required": ["total"],
+        },
+    }
+]
 
 
 @dataclass
@@ -78,6 +103,21 @@ def _parse_receipt_json(content: str) -> dict:
     if start != -1 and end != -1 and end > start:
         text = text[start : end + 1]
     return json.loads(text)
+
+
+def _extract_receipt_data(message: dict) -> dict:
+    """Достать данные чека из ответа модели.
+
+    Предпочитаем `function_call.arguments` (строгий JSON), иначе — разбор `content`.
+    GigaChat может вернуть `arguments` и объектом, и строкой — обрабатываем оба случая.
+    """
+    call = message.get("function_call") or {}
+    args = call.get("arguments")
+    if args:
+        if isinstance(args, str):
+            return json.loads(args)
+        return dict(args)
+    return _parse_receipt_json(message.get("content") or "")
 
 
 class GigaChatVisionRecognizer:
@@ -151,26 +191,31 @@ class GigaChatVisionRecognizer:
                     "messages": [
                         {"role": "user", "content": RECEIPT_PROMPT, "attachments": [file_id]}
                     ],
+                    "functions": RECEIPT_FUNCTIONS,
+                    "function_call": {"name": "extract_receipt"},
                 }
                 headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
                 response = await client.post(
                     f"{self._base_url}/chat/completions", headers=headers, json=payload
                 )
                 response.raise_for_status()
-                content = response.json()["choices"][0]["message"]["content"]
+                message = response.json()["choices"][0]["message"]
                 await self._delete_file(client, token, file_id)
 
-            data = _parse_receipt_json(content)
+            data = _extract_receipt_data(message)
             items = [
                 ReceiptItem(name=str(item.get("name", "")), price=float(item.get("price", 0)))
                 for item in data.get("items", [])
             ]
             return ReceiptResult(
-                available=True, total=float(data.get("total", 0)), items=items, raw=content
+                available=True,
+                total=float(data.get("total", 0)),
+                items=items,
+                raw=json.dumps(data, ensure_ascii=False),
             )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Ошибка распознавания чека: %s", exc)
-            return ReceiptResult(available=False, error=str(exc))
+            logger.warning("Ошибка распознавания чека: %s: %r", type(exc).__name__, exc)
+            return ReceiptResult(available=False, error=f"{type(exc).__name__}: {exc}")
 
 
 def get_recognizer(settings: Settings | None = None) -> ReceiptRecognizer:

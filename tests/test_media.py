@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from modules.media_stub import _parse_receipt_json
+from modules.media_stub import _extract_receipt_data, _parse_receipt_json
 
 
 def test_parse_plain_json() -> None:
@@ -22,3 +22,25 @@ def test_parse_json_with_leading_text() -> None:
     text = 'Вот результат:\n{"total": 42, "items": []}\nГотово.'
     data = _parse_receipt_json(text)
     assert data["total"] == 42
+
+
+def test_extract_receipt_data_from_function_call_object() -> None:
+    message = {
+        "function_call": {
+            "name": "extract_receipt",
+            "arguments": {"total": 300, "items": [{"name": "Хлеб", "price": 45}]},
+        }
+    }
+    data = _extract_receipt_data(message)
+    assert data["total"] == 300
+    assert data["items"][0]["name"] == "Хлеб"
+
+
+def test_extract_receipt_data_from_function_call_string() -> None:
+    message = {"function_call": {"arguments": '{"total": 5, "items": []}'}}
+    assert _extract_receipt_data(message)["total"] == 5
+
+
+def test_extract_receipt_data_fallback_to_content() -> None:
+    message = {"content": '{"total": 9, "items": []}'}
+    assert _extract_receipt_data(message)["total"] == 9

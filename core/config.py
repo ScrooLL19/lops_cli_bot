@@ -48,9 +48,10 @@ class Settings(BaseSettings):
 
     # --------------------- GigaChat Vision ---------------------
     vision_enabled: bool = False
-    gigachat_credentials: str = ""
+    gigachat_credentials: str = ""  # ключ авторизации = base64(client_id:client_secret)
     gigachat_scope: str = "GIGACHAT_API_PERS"
-    gigachat_model: str = "GigaChat"
+    gigachat_model: str = "GigaChat-Pro"  # для изображений нужен Pro/Max
+    gigachat_base_url: str = "https://gigachat.devices.sberbank.ru/api/v1"
     gigachat_timeout: int = 60
 
     # --------------------- Dev ---------------------

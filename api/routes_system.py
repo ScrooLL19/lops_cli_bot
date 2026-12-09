@@ -1,4 +1,4 @@
-"""Системные роутеры: health, версия и обновление по кнопке (pull on demand)."""
+"""Системные роутеры: health, версия, обновление по кнопке и клиентская диагностика."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.deps import get_admin_user
 from core.config import BASE_DIR, get_settings
@@ -57,6 +57,18 @@ async def version() -> dict:
         "branch": settings.git_branch,
         "self_update_enabled": settings.self_update_enabled,
     }
+
+
+@router.post("/api/debug/client")
+async def debug_client(request: Request) -> dict:
+    """Приём клиентской диагностики Mini App (временно, для отладки initData)."""
+    try:
+        data = await request.json()
+    except Exception:  # noqa: BLE001
+        body = await request.body()
+        data = {"raw": body.decode(errors="ignore")[:500]}
+    logger.warning("CLIENT_DEBUG %s", data)
+    return {"ok": True}
 
 
 @router.post("/api/system/update/check")

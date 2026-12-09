@@ -1,8 +1,14 @@
-"""Inline-клавиатуры для Telegram-бота LOPS."""
+"""Inline- и reply-клавиатуры для Telegram-бота LOPS."""
 
 from __future__ import annotations
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+    WebAppInfo,
+)
 
 # Форматы callback_data:
 #   tx:cancel:<transaction_id>
@@ -59,11 +65,22 @@ def recurring_actions(recurring_id: int) -> InlineKeyboardMarkup:
 
 
 def main_menu(webapp_url: str | None) -> InlineKeyboardMarkup | None:
-    """Кнопка открытия Mini App (если задан WEBAPP_URL)."""
+    """Инлайн-кнопка открытия Mini App (если задан WEBAPP_URL)."""
     if not webapp_url or not webapp_url.startswith("https://"):
         return None
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="📊 Открыть дашборд", web_app=WebAppInfo(url=webapp_url))]
         ]
+    )
+
+
+def dashboard_reply_keyboard(webapp_url: str | None) -> ReplyKeyboardMarkup | None:
+    """Постоянная reply-кнопка «📊 Дашборд» у строки ввода (открывает Mini App)."""
+    if not webapp_url or not webapp_url.startswith("https://"):
+        return None
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text="📊 Дашборд", web_app=WebAppInfo(url=webapp_url))]],
+        resize_keyboard=True,
+        is_persistent=True,
     )

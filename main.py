@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from typing import Awaitable, Callable
 
 import uvicorn
 from aiogram import Bot, Dispatcher
@@ -64,16 +65,36 @@ def create_app() -> FastAPI:
     return app
 
 
+async def _retry(
+    action: Callable[[], Awaitable[None]], attempts: int = 4, delay: float = 3.0
+) -> None:
+    """Повторить сетевой вызов Telegram при транзиентных ошибках (reset/timeout)."""
+    last: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        try:
+            await action()
+            return
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if attempt < attempts:
+                await asyncio.sleep(delay)
+    assert last is not None
+    raise last
+
+
 async def _configure_webapp(bot: Bot, url: str) -> None:
     """Установить кнопку меню Mini App (если задан https-адрес)."""
     if not url or not url.startswith("https://"):
         return
-    try:
-        from aiogram.types import MenuButtonWebApp, WebAppInfo
+    from aiogram.types import MenuButtonWebApp, WebAppInfo
 
+    async def _set() -> None:
         await bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(text="📊 Дашборд", web_app=WebAppInfo(url=url))
         )
+
+    try:
+        await _retry(_set)
         logger.info("Кнопка меню установлена: %s", url)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Не удалось установить кнопку меню: %s", exc)
@@ -95,8 +116,12 @@ async def _notify_startup(bot: Bot, webapp_url: str) -> None:
     lines = [f"🔄 <b>LOPS запущен</b> (v{_app_version()})"]
     if webapp_url and webapp_url.startswith("https://"):
         lines.append(f'📊 Mini App: <a href="{webapp_url}">открыть</a>')
-    try:
+
+    async def _send() -> None:
         await bot.send_message(admin_id, "\n".join(lines))
+
+    try:
+        await _retry(_send)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Не удалось отправить стартовое сообщение: %s", exc)
 

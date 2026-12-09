@@ -105,19 +105,38 @@ def _parse_receipt_json(content: str) -> dict:
     return json.loads(text)
 
 
+def _function_arguments(message: dict):
+    """Достать `arguments` вызова функции.
+
+    Поддерживаем оба формата: legacy `function_call.arguments` (GigaChat)
+    и OpenAI-совместимый `tool_calls[*].function.arguments`.
+    """
+    args = (message.get("function_call") or {}).get("arguments")
+    if args:
+        return args
+    for tool_call in message.get("tool_calls") or []:
+        args = (tool_call.get("function") or {}).get("arguments")
+        if args:
+            return args
+    return None
+
+
 def _extract_receipt_data(message: dict) -> dict:
     """Достать данные чека из ответа модели.
 
-    Предпочитаем `function_call.arguments` (строгий JSON), иначе — разбор `content`.
-    GigaChat может вернуть `arguments` и объектом, и строкой — обрабатываем оба случая.
+    Порядок: `function_call.arguments` / `tool_calls[*].function.arguments`
+    (строгий JSON — объект или строка), иначе — разбор `content`.
+    При полностью пустом ответе бросаем информативную ошибку.
     """
-    call = message.get("function_call") or {}
-    args = call.get("arguments")
+    args = _function_arguments(message)
     if args:
         if isinstance(args, str):
             return json.loads(args)
         return dict(args)
-    return _parse_receipt_json(message.get("content") or "")
+    content = message.get("content") or ""
+    if not content.strip():
+        raise ValueError(f"Пустой ответ модели: {message!r}")
+    return _parse_receipt_json(content)
 
 
 def _to_float(value: object) -> float:
@@ -199,30 +218,44 @@ class GigaChatVisionRecognizer:
     async def recognize(self, image_bytes: bytes) -> ReceiptResult:
         import httpx  # lazy import
 
+        raw_body = ""
         try:
             token = await self._get_token()
             async with httpx.AsyncClient(
                 verify=False, timeout=self.settings.gigachat_timeout
             ) as client:
                 file_id = await self._upload(client, token, image_bytes)
-                payload = {
-                    "model": self.settings.gigachat_model,
-                    "temperature": 0,
-                    "messages": [
-                        {"role": "user", "content": RECEIPT_PROMPT, "attachments": [file_id]}
-                    ],
-                    "functions": RECEIPT_FUNCTIONS,
-                    "function_call": {"name": "extract_receipt"},
-                }
                 headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-                response = await client.post(
-                    f"{self._base_url}/chat/completions", headers=headers, json=payload
-                )
-                response.raise_for_status()
-                message = response.json()["choices"][0]["message"]
+                data: dict | None = None
+                last_error: Exception | None = None
+                # Модель изредка отвечает пустым сообщением — делаем один повтор.
+                for _ in range(2):
+                    payload = {
+                        "model": self.settings.gigachat_model,
+                        "temperature": 0,
+                        "messages": [
+                            {"role": "user", "content": RECEIPT_PROMPT, "attachments": [file_id]}
+                        ],
+                        "functions": RECEIPT_FUNCTIONS,
+                        "function_call": {"name": "extract_receipt"},
+                    }
+                    response = await client.post(
+                        f"{self._base_url}/chat/completions", headers=headers, json=payload
+                    )
+                    response.raise_for_status()
+                    raw_body = response.text
+                    message = response.json()["choices"][0]["message"]
+                    try:
+                        data = _extract_receipt_data(message)
+                        break
+                    except Exception as exc:  # noqa: BLE001
+                        last_error = exc
+                        logger.warning("Пустой ответ модели, повтор запроса: %s", exc)
                 await self._delete_file(client, token, file_id)
 
-            data = _extract_receipt_data(message)
+            if data is None:
+                raise last_error or ValueError("Не удалось разобрать ответ модели")
+
             items = [
                 ReceiptItem(name=str(item.get("name", "")), price=_to_float(item.get("price")))
                 for item in data.get("items", [])
@@ -234,6 +267,8 @@ class GigaChatVisionRecognizer:
                 raw=json.dumps(data, ensure_ascii=False),
             )
         except Exception as exc:  # noqa: BLE001
+            if raw_body:
+                logger.warning("Сырой ответ GigaChat: %s", raw_body[:2000])
             logger.warning("Ошибка распознавания чека: %s: %r", type(exc).__name__, exc)
             return ReceiptResult(available=False, error=f"{type(exc).__name__}: {exc}")
 

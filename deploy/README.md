@@ -176,3 +176,27 @@ Android (браузеры/Desktop её не воспроизводят).
 > Если у вас несколько ботов и один на телефоне работает — сравните их тип туннеля
 > и TLS/сертификат: у рабочего домена TLS 1.3, вероятно, уже отключён, либо он
 > публикуется иначе (cloudflared вместо Funnel).
+
+### Если адрес `*.trycloudflare.com` не резолвится («Could not resolve host»)
+
+Локальный резолвер (systemd-resolved → роутер) может не отдавать A-запись для
+поддомена быстрого туннеля, хотя публичный DNS её видит. Проверка в обход кэша:
+
+```bash
+curl --doh-url https://1.1.1.1/dns-query -fsS https://<name>.trycloudflare.com/health
+```
+
+Если через DoH отвечает `200`, а локально — «Could not resolve host», задайте
+надёжные upstream-DNS на устройстве:
+
+```bash
+sudo mkdir -p /etc/systemd/resolved.conf.d
+printf '[Resolve]\nDNS=1.1.1.1 8.8.8.8\nFallbackDNS=1.0.0.1 8.8.4.4\n' \
+  | sudo tee /etc/systemd/resolved.conf.d/99-lops-dns.conf
+sudo systemctl restart systemd-resolved
+sudo resolvectl flush-caches
+```
+
+> Важно: на открытие Mini App в Telegram влияет DNS **телефона**, а не Pi. Проблема
+> резолвера на Pi сказывается только на самом сервере (prechecks cloudflared,
+> собственные запросы приложения).

@@ -269,3 +269,18 @@ button.danger { color: var(--danger); }
 }
 .icon-opt.active { border-color: var(--accent); background: rgba(47, 129, 247, .15); }
 .cal-legend { margin-top: 10px; }
+
+/* Финансы: лимиты и быстрые шаблоны */
+.limit-row { margin-bottom: 10px; }
+.limit-row:last-child { margin-bottom: 0; }
+.limit-head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.chip {
+  font-size: 13px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.chip:active { border-color: var(--accent); }

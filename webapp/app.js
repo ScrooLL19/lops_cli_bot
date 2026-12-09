@@ -1,7 +1,7 @@
 /* LOPS — фронтенд Mini App (Vanilla JS, SVG-графики, UX-фишки) */
 
 let tg = window.Telegram?.WebApp || null;
-const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null };
+const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null, templates: [] };
 
 // telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и подключается
 // синхронно в index.html — это убирает зависимость от доступности telegram.org.
@@ -267,16 +267,19 @@ async function renderToday() {
 
 async function renderFinance() {
   const month = new Date().toISOString().slice(0, 7);
-  const [analytics, forecast, trend, txs] = await Promise.all([
+  const [analytics, forecast, trend, txs, templates] = await Promise.all([
     api(`/api/analytics/month?month=${month}`),
     api(`/api/analytics/forecast?month=${month}`),
     api("/api/analytics/trend?months=6"),
     api(`/api/transactions?month=${month}&limit=50`),
+    api("/api/templates"),
   ]);
 
   renderDonut(analytics.by_category);
   renderForecast(forecast);
   renderTrend(trend);
+  renderLimits(analytics.limits);
+  renderTemplates(templates);
 
   $("#transactions").innerHTML = txs.length ? txs.map((t) => `
     <div class="list-item">
@@ -295,6 +298,201 @@ async function renderFinance() {
     await api(`/api/transactions/${b.dataset.repeat}/repeat`, { method: "POST" });
     haptic("light"); toast("Повторено"); renderFinance();
   }));
+}
+
+/* --------------------------- Лимиты и шаблоны --------------------------- */
+
+function renderLimits(limits) {
+  const withLimit = (limits || []).filter((l) => l.limit > 0);
+  if (!withLimit.length) {
+    $("#limits").innerHTML = '<div class="muted">Лимиты не заданы. Установите их в «Категории и лимиты».</div>';
+    return;
+  }
+  $("#limits").innerHTML = withLimit.map((l) => {
+    const cls = l.percent >= 100 ? "danger" : l.percent >= 80 ? "warn" : "success";
+    return `<div class="limit-row">
+      <div class="limit-head"><span>${esc(l.icon)} ${esc(l.name)}</span>
+      <span class="mono">${fmt(l.spent)} / ${fmt(l.limit)}</span></div>
+      <div class="progress ${cls}"><span style="width:${Math.min(l.percent, 100)}%"></span></div>
+      <div class="muted">${l.percent}%</div>
+    </div>`;
+  }).join("");
+}
+
+function renderTemplates(templates) {
+  state.templates = templates;
+  $("#templates").innerHTML = templates.length
+    ? templates.map((t) => `<button class="chip" data-tpl="${t.id}">${esc(t.icon)} ${esc(t.title)} · ${fmt(t.amount)}</button>`).join("")
+    : '<div class="muted">Нет шаблонов. Добавьте частые траты для ввода одним тапом.</div>';
+  $$("#templates [data-tpl]").forEach((b) => b.addEventListener("click", () => useTemplate(Number(b.dataset.tpl))));
+}
+
+async function useTemplate(id) {
+  const t = state.templates.find((x) => x.id === id);
+  if (!t) return;
+  await api("/api/transactions", {
+    method: "POST",
+    body: JSON.stringify({ amount: t.amount / 100, comment: t.title, category_id: t.category_id, type: "expense" }),
+  });
+  haptic("medium"); toast(`Добавлено: ${t.title}`);
+  await renderFinance();
+}
+
+async function openCategoriesSheet() {
+  const cats = await api("/api/categories");
+  state.categories = cats;
+  $("#sheet-title").textContent = "Категории";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      ${cats.length ? cats.map((c) => `
+        <div class="list-item">
+          <div class="grow"><div class="title">${esc(c.icon)} ${esc(c.name)}</div>
+          <div class="sub">${c.type === "income" ? "доход" : "расход"}${c.monthly_limit ? " · лимит " + fmt(c.monthly_limit) : ""}</div></div>
+          <button class="icon" data-catedit="${c.id}">✏️</button>
+          <button class="icon danger" data-catdel="${c.id}">🗑</button>
+        </div>`).join("") : '<div class="muted">Категорий нет</div>'}
+      <button id="cat-add" class="primary">➕ Добавить категорию</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $("#cat-add").addEventListener("click", () => openCategorySheet());
+  $$("#sheet-content [data-catedit]").forEach((b) => b.addEventListener("click", () => {
+    const c = cats.find((x) => x.id === Number(b.dataset.catedit));
+    if (c) openCategorySheet(c);
+  }));
+  $$("#sheet-content [data-catdel]").forEach((b) => b.addEventListener("click", () => {
+    const c = cats.find((x) => x.id === Number(b.dataset.catdel));
+    if (!c) return;
+    confirmDialog(`Удалить категорию «${c.name}»?`, async () => {
+      await api(`/api/categories/${c.id}`, { method: "DELETE" });
+      haptic("medium"); toast("Категория удалена"); openCategoriesSheet(); renderFinance();
+    });
+  }));
+}
+
+function openCategorySheet(cat = null) {
+  const c = cat || {};
+  const isEdit = !!cat;
+  const ICONS = ["🍔", "🚌", "🏠", "🛍", "💊", "🎬", "📱", "📦", "💼", "💰", "🎁", "✈️"];
+  let chosenIcon = c.icon || "📦";
+  $("#sheet-title").textContent = isEdit ? "Изменить категорию" : "Новая категория";
+  $("#sheet-content").innerHTML = `
+    <form id="cat-form" class="col">
+      <label>Название
+        <input id="cat-name" type="text" value="${esc(c.name || "")}" required>
+      </label>
+      <label>Тип
+        <select id="cat-type">
+          <option value="expense">Расход</option>
+          <option value="income">Доход</option>
+        </select>
+      </label>
+      <div class="field-label">Иконка</div>
+      <div class="icon-picker">
+        ${ICONS.map((ic) => `<button type="button" class="icon-opt${ic === chosenIcon ? " active" : ""}" data-icon="${ic}">${ic}</button>`).join("")}
+      </div>
+      <label>Месячный лимит, ₽ (пусто — без лимита)
+        <input id="cat-limit" type="number" step="0.01" min="0" value="${c.monthly_limit ? c.monthly_limit / 100 : ""}">
+      </label>
+      <label>Ключевые слова (через запятую)
+        <input id="cat-keywords" type="text" value="${esc(c.keywords || "")}" placeholder="кофе, еда, продукты">
+      </label>
+      <button type="submit" class="primary">${isEdit ? "Сохранить" : "Создать"}</button>
+    </form>`;
+  $("#sheet").classList.remove("hidden");
+  const typeSel = $("#cat-type");
+  typeSel.value = c.type || "expense";
+  $$("#cat-form .icon-opt").forEach((b) => b.addEventListener("click", () => {
+    chosenIcon = b.dataset.icon;
+    $$("#cat-form .icon-opt").forEach((x) => x.classList.toggle("active", x === b));
+  }));
+  $("#cat-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const limitRaw = $("#cat-limit").value;
+    const payload = {
+      name: $("#cat-name").value,
+      type: typeSel.value,
+      icon: chosenIcon,
+      keywords: $("#cat-keywords").value,
+      monthly_limit: limitRaw === "" ? null : parseFloat(limitRaw),
+    };
+    if (isEdit) {
+      await api(`/api/categories/${cat.id}`, { method: "PATCH", body: JSON.stringify(payload) });
+    } else {
+      await api("/api/categories", { method: "POST", body: JSON.stringify(payload) });
+    }
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast(isEdit ? "Категория обновлена" : "Категория создана");
+    await renderFinance();
+  });
+}
+
+async function openTemplatesManageSheet() {
+  const templates = await api("/api/templates");
+  $("#sheet-title").textContent = "Быстрые шаблоны";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      ${templates.length ? templates.map((t) => `
+        <div class="list-item">
+          <div class="grow"><div class="title">${esc(t.icon)} ${esc(t.title)}</div>
+          <div class="sub">${fmt(t.amount)}</div></div>
+          <button class="icon danger" data-tpldel="${t.id}">🗑</button>
+        </div>`).join("") : '<div class="muted">Шаблонов нет. Создайте шаблон частой траты для добавления одним тапом.</div>'}
+      <button id="tpl-add" class="primary">➕ Добавить шаблон</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $("#tpl-add").addEventListener("click", openTemplateSheet);
+  $$("#sheet-content [data-tpldel]").forEach((b) => b.addEventListener("click", async () => {
+    await api(`/api/templates/${b.dataset.tpldel}`, { method: "DELETE" });
+    haptic("medium"); toast("Удалено"); openTemplatesManageSheet();
+  }));
+}
+
+async function openTemplateSheet() {
+  const cats = state.categories.length ? state.categories : await api("/api/categories");
+  state.categories = cats;
+  const ICONS = ["☕", "🍔", "🚌", "🛒", "💊", "📱", "🎬", "⛽", "🍕", "💳"];
+  let chosenIcon = "☕";
+  $("#sheet-title").textContent = "Новый шаблон";
+  $("#sheet-content").innerHTML = `
+    <form id="tpl-form" class="col">
+      <label>Название
+        <input id="tpl-title" type="text" placeholder="Напр. Кофе" required>
+      </label>
+      <label>Сумма, ₽
+        <input id="tpl-amount" type="number" step="0.01" min="0.01" required>
+      </label>
+      <label>Категория
+        <select id="tpl-cat">
+          ${cats.map((c) => `<option value="${c.id}">${esc(c.icon)} ${esc(c.name)}</option>`).join("")}
+        </select>
+      </label>
+      <div class="field-label">Иконка</div>
+      <div class="icon-picker">
+        ${ICONS.map((ic) => `<button type="button" class="icon-opt${ic === chosenIcon ? " active" : ""}" data-icon="${ic}">${ic}</button>`).join("")}
+      </div>
+      <button type="submit" class="primary">Создать</button>
+    </form>`;
+  $("#sheet").classList.remove("hidden");
+  $$("#tpl-form .icon-opt").forEach((b) => b.addEventListener("click", () => {
+    chosenIcon = b.dataset.icon;
+    $$("#tpl-form .icon-opt").forEach((x) => x.classList.toggle("active", x === b));
+  }));
+  $("#tpl-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const catId = parseInt($("#tpl-cat").value, 10);
+    await api("/api/templates", {
+      method: "POST",
+      body: JSON.stringify({
+        title: $("#tpl-title").value,
+        amount: parseFloat($("#tpl-amount").value),
+        category_id: Number.isNaN(catId) ? null : catId,
+        icon: chosenIcon,
+      }),
+    });
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast("Шаблон создан");
+    await renderFinance();
+  });
 }
 
 /* --------------------------- Привычки --------------------------- */
@@ -497,6 +695,8 @@ function setupHandlers() {
   $$(".tabbtn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   $("#add-habit-btn").addEventListener("click", () => openHabitSheet());
   $("#manage-recurring-btn").addEventListener("click", openRecurringManageSheet);
+  $("#manage-categories-btn").addEventListener("click", openCategoriesSheet);
+  $("#manage-templates-btn").addEventListener("click", openTemplatesManageSheet);
 
   $("#quick-add").addEventListener("submit", async (e) => {
     e.preventDefault();

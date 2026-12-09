@@ -2,78 +2,109 @@
 
 Инструкция для ARM64 Debian (Trixie) с автозапуском через `systemd` и HTTPS через `cloudflared`.
 
-## 1. Подготовка системы
+## Быстрая установка (одной командой)
+
+Скрипт [`deploy/install.sh`](install.sh) сам: ставит пакеты, клонирует/обновляет репозиторий, создаёт venv, устанавливает зависимости, создаёт `.env`, ставит и запускает systemd-сервис `lops` (с автозапуском). Запускать от root.
+
+```bash
+# минимально — только приложение (туннель настроите позже):
+sudo bash /opt/lops_cli_bot/deploy/install.sh
+```
+
+Если репозитория ещё нет на Pi, одной строкой (репозиторий публичный):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ScrooLL19/lops_cli_bot/main/deploy/install.sh | sudo bash
+```
+
+Сразу заполнить `.env` и поднять постоянный туннель Cloudflare (нужен домен в Cloudflare):
+
+```bash
+sudo BOT_TOKEN=123456:ABC... ALLOWED_USERS=210754903 ADMIN_USER_ID=210754903 \
+     DOMAIN=lops.example.com bash /opt/lops_cli_bot/deploy/install.sh
+```
+
+Скрипт идемпотентен — повторный запуск обновляет код и перезапускает сервис.
+
+## 1. Ручная установка (если не используете скрипт)
 
 ```bash
 sudo apt update
 sudo apt install -y python3 python3-venv python3-pip git
-```
 
-## 2. Получение кода (git-клон — важно для обновления по кнопке)
-
-```bash
 sudo mkdir -p /opt/lops_cli_bot
 sudo chown $USER:$USER /opt/lops_cli_bot
-git clone https://github.com/ScrooLL19/LOPS.git /opt/lops_cli_bot
+git clone https://github.com/ScrooLL19/lops_cli_bot.git /opt/lops_cli_bot
 cd /opt/lops_cli_bot
-```
 
-## 3. Виртуальное окружение и зависимости
-
-```bash
 python3 -m venv venv
 venv/bin/pip install --upgrade pip
 venv/bin/pip install -r requirements.txt
+mkdir -p logs data backups
+chmod +x deploy/update.sh
 ```
 
-## 4. Конфигурация
+## 2. Конфигурация
 
 ```bash
 cp .env.example .env
-nano .env   # заполните BOT_TOKEN, ALLOWED_USERS, WEBAPP_URL, ADMIN_USER_ID, APP_DIR
+nano .env
 ```
 
-`APP_DIR=/opt/lops_cli_bot`, `WEB_PORT=8080`.
+Заполните: `BOT_TOKEN`, `ALLOWED_USERS`, `ADMIN_USER_ID`, `WEBAPP_URL`, `TIMEZONE`.
+`APP_DIR=/opt/lops_cli_bot`, `WEB_PORT=8080`, `SELF_UPDATE_ENABLED=true`.
 
-## 5. systemd-сервис
+## 3. systemd-сервис
 
 ```bash
 sudo cp deploy/lops.service /etc/systemd/system/lops.service
+sudo nano /etc/systemd/system/lops.service   # при необходимости поправьте User=/Group=
 sudo systemctl daemon-reload
 sudo systemctl enable --now lops
 sudo systemctl status lops
+journalctl -u lops -f
 ```
 
-## 6. HTTPS через cloudflared
+> Скрипт `install.sh` делает это автоматически и сам подставляет вашего пользователя.
+
+## 4. HTTPS через cloudflared
+
+### Вариант A — постоянный именованный туннель (нужен домен в Cloudflare)
 
 ```bash
 cloudflared tunnel login
 cloudflared tunnel create lops
 cloudflared tunnel route dns lops lops.example.com
-cp deploy/cloudflared-config.yml ~/.cloudflared/config.yml   # заполните tunnel-id и hostname
-sudo cloudflared service install
+cp deploy/cloudflared-config.yml /etc/cloudflared/config.yml   # заполните tunnel-id и hostname
+cloudflared service install
 sudo systemctl enable --now cloudflared
 ```
 
-Полученный адрес укажите в `.env` как `WEBAPP_URL=https://lops.example.com` и перезапустите сервис:
+В `.env` укажите `WEBAPP_URL=https://lops.example.com` и `sudo systemctl restart lops`.
+
+### Вариант B — временный туннель (только для теста, адрес меняется)
 
 ```bash
-sudo systemctl restart lops
+cloudflared tunnel --url http://localhost:8080
 ```
+Скопируйте выданный `https://<random>.trycloudflare.com` в `WEBAPP_URL` и перезапустите `lops`. Работает, пока открыт терминал; адрес меняется при каждом запуске.
 
-## 7. Обновление по кнопке
+### Вариант C — без домена (стабильный адрес): Tailscale Funnel
 
-- В `.env`: `SELF_UPDATE_ENABLED=true`, `GIT_REPO_URL`, `GIT_BRANCH=main`, `APP_DIR=/opt/lops_cli_bot`.
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+tailscale up
+tailscale funnel 8080
+```
+Даёт постоянный `https://<host>.<tailnet>.ts.net` и работает как сервис.
+
+## 5. Обновление по кнопке
+
+- В `.env`: `SELF_UPDATE_ENABLED=true`, `GIT_REPO_URL=https://github.com/ScrooLL19/lops_cli_bot`, `GIT_BRANCH=main`, `APP_DIR=/opt/lops_cli_bot`.
 - В Mini App → «Настройки» → «Проверить обновление» → «Обновить и перезапустить».
-- Скрипт `deploy/update.sh` делает бэкап БД, `git pull`, `pip install`, рестарт сервиса.
+- Вручную: `bash /opt/lops_cli_bot/deploy/update.sh`.
 
-Проверка вручную:
-
-```bash
-bash /opt/lops_cli_bot/deploy/update.sh
-```
-
-## 8. Бэкапы БД
+## 6. Бэкапы БД
 
 ```bash
 python scripts/backup_db.py data/lops.db backups

@@ -463,41 +463,52 @@ async function renderFinance() {
   renderDebts(debts);
 
   $("#transactions").innerHTML = txs.length ? txs.map((t) => `
-    <div class="list-item swipeable">
-      <div class="swipe-actions">
-        <button type="button" class="act-repeat" data-repeat="${t.id}">Повтор</button>
-        <button type="button" data-del="${t.id}">Удалить</button>
-      </div>
-      <div class="swipe-row">
-        <div class="grow"><div class="title">${esc(t.category_icon || "❔")} ${esc(t.category_name || "Без категории")}</div>
-        <div class="sub">${fmtDate(t.created_at)}${t.comment ? " · " + esc(t.comment) : ""}</div></div>
-        <span class="amount ${t.type === "income" ? "amount-income" : "amount-expense"}">${t.type === "income" ? "+" : "-"}${fmt(t.amount)}</span>
-      </div>
+    <div class="list-item">
+      <div class="grow"><div class="title">${esc(t.category_icon || "❔")} ${esc(t.category_name || "Без категории")}</div>
+      <div class="sub">${fmtDate(t.created_at)}${t.comment ? " · " + esc(t.comment) : ""}</div></div>
+      <span class="amount ${t.type === "income" ? "amount-income" : "amount-expense"}">${t.type === "income" ? "+" : "-"}${fmt(t.amount)}</span>
+      <button class="icon" data-txmenu="${t.id}" aria-label="Действия">⋯</button>
     </div>`).join("") : '<div class="muted">Операций пока нет</div>';
 
   $("#tx-more-btn").classList.toggle("hidden", txs.length < state.txLimit);
-  attachSwipe($("#transactions"));
 
-  $$("#transactions [data-del]").forEach((b) => b.addEventListener("click", async () => {
-    const id = Number(b.dataset.del);
-    const tx = txs.find((x) => x.id === id);
-    await api(`/api/transactions/${id}`, { method: "DELETE" });
+  $$("#transactions [data-txmenu]").forEach((b) => b.addEventListener("click", () => {
+    const tx = txs.find((x) => x.id === Number(b.dataset.txmenu));
+    if (tx) openTxActionsSheet(tx);
+  }));
+}
+
+function openTxActionsSheet(tx) {
+  $("#sheet-title").textContent = "Операция";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      <div class="list-item">
+        <div class="grow"><div class="title">${esc(tx.category_icon || "❔")} ${esc(tx.category_name || "Без категории")}</div>
+        <div class="sub">${fmtDate(tx.created_at)}${tx.comment ? " · " + esc(tx.comment) : ""}</div></div>
+        <span class="amount ${tx.type === "income" ? "amount-income" : "amount-expense"}">${tx.type === "income" ? "+" : "-"}${fmt(tx.amount)}</span>
+      </div>
+      <button class="ghost" data-act="repeat">🔁 Повторить</button>
+      <button class="ghost danger" data-act="delete">🗑 Удалить</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $("#sheet-content [data-act='repeat']").addEventListener("click", async () => {
+    await api(`/api/transactions/${tx.id}/repeat`, { method: "POST" });
+    $("#sheet").classList.add("hidden");
+    haptic("light"); toast("Повторено"); renderFinance();
+  });
+  $("#sheet-content [data-act='delete']").addEventListener("click", async () => {
+    $("#sheet").classList.add("hidden");
+    await api(`/api/transactions/${tx.id}`, { method: "DELETE" });
     haptic("medium");
     toastUndo("Удалено", async () => {
-      if (tx) {
-        await api("/api/transactions", {
-          method: "POST",
-          body: JSON.stringify({ amount: tx.amount / 100, comment: tx.comment || "", type: tx.type, category_id: tx.category_id }),
-        });
-      }
+      await api("/api/transactions", {
+        method: "POST",
+        body: JSON.stringify({ amount: tx.amount / 100, comment: tx.comment || "", type: tx.type, category_id: tx.category_id }),
+      });
       toast("Восстановлено"); renderFinance();
     });
     renderFinance();
-  }));
-  $$("#transactions [data-repeat]").forEach((b) => b.addEventListener("click", async () => {
-    await api(`/api/transactions/${b.dataset.repeat}/repeat`, { method: "POST" });
-    haptic("light"); toast("Повторено"); renderFinance();
-  }));
+  });
 }
 
 /* --------------------------- Лимиты и шаблоны --------------------------- */
@@ -1181,38 +1192,46 @@ async function renderNutrition() {
 
   const entries = data.entries || [];
   $("#nutrition-list").innerHTML = entries.length ? entries.map((e) => `
-    <div class="list-item swipeable">
-      <div class="swipe-actions"><button type="button" data-nutdel="${e.id}">Удалить</button></div>
-      <div class="swipe-row">
-        <div class="grow"><div class="title">${esc(e.name)}</div>
-        <div class="sub">${MEAL_LABELS[e.meal] || "Прочее"} · 🔥${Math.round(e.calories)} ккал · Б${Math.round(e.protein)} Ж${Math.round(e.fat)} У${Math.round(e.carbs)}</div></div>
-      </div>
+    <div class="list-item">
+      <div class="grow"><div class="title">${esc(e.name)}</div>
+      <div class="sub">${MEAL_LABELS[e.meal] || "Прочее"} · 🔥${Math.round(e.calories)} ккал · Б${Math.round(e.protein)} Ж${Math.round(e.fat)} У${Math.round(e.carbs)}</div></div>
+      <button class="icon" data-nutmenu="${e.id}" aria-label="Действия">⋯</button>
     </div>`).join("") : '<div class="muted">Записей за сегодня нет</div>';
-  attachSwipe($("#nutrition-list"));
 
-  $$("#nutrition-list [data-nutdel]").forEach((b) => b.addEventListener("click", async () => {
-    const id = Number(b.dataset.nutdel);
-    const e = entries.find((x) => x.id === id);
-    await api(`/api/nutrition/${id}`, { method: "DELETE" });
-    haptic("medium");
-    toastUndo("Удалено", async () => {
-      if (e) {
-        await api("/api/nutrition", {
-          method: "POST",
-          body: JSON.stringify({
-            name: e.name, meal: e.meal, weight: e.weight || 0,
-            calories: e.calories, protein: e.protein, fat: e.fat, carbs: e.carbs,
-          }),
-        });
-      }
-      toast("Восстановлено"); renderNutrition();
-    });
-    renderNutrition();
+  $$("#nutrition-list [data-nutmenu]").forEach((b) => b.addEventListener("click", () => {
+    const e = entries.find((x) => x.id === Number(b.dataset.nutmenu));
+    if (e) openMealActionsSheet(e);
   }));
 
   renderWater(water);
   renderWeekly(weekly.days || [], tg.calories);
   renderWeight(weight.items || []);
+}
+
+function openMealActionsSheet(e) {
+  $("#sheet-title").textContent = e.name;
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      <div class="muted">${MEAL_LABELS[e.meal] || "Прочее"} · 🔥${Math.round(e.calories)} ккал · Б${Math.round(e.protein)} Ж${Math.round(e.fat)} У${Math.round(e.carbs)}</div>
+      <button class="ghost danger" data-act="delete">🗑 Удалить</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $("#sheet-content [data-act='delete']").addEventListener("click", async () => {
+    $("#sheet").classList.add("hidden");
+    await api(`/api/nutrition/${e.id}`, { method: "DELETE" });
+    haptic("medium");
+    toastUndo("Удалено", async () => {
+      await api("/api/nutrition", {
+        method: "POST",
+        body: JSON.stringify({
+          name: e.name, meal: e.meal, weight: e.weight || 0,
+          calories: e.calories, protein: e.protein, fat: e.fat, carbs: e.carbs,
+        }),
+      });
+      toast("Восстановлено"); renderNutrition();
+    });
+    renderNutrition();
+  });
 }
 
 function renderWater(w) {

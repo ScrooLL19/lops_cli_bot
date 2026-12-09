@@ -64,6 +64,7 @@
 - `✅` Пустые состояния с подсказками.
 - `✅` Форматирование чисел (пробелы, ₽, моноширинный).
 - `✅` Safe-area + `disableVerticalSwipes`, корректный expand.
+- `✅` **Локальный хостинг `telegram-web-app.js`** — SDK отдаётся с нашего домена (`/static/telegram-web-app.js`), не зависит от доступности `telegram.org` у клиента.
 
 ### ❌ Решено не делать
 - `❌` Светлая тема (строго тёмная).
@@ -112,3 +113,4 @@
 - UX: приняты haptic, skeleton, toast, bottom-sheet, swipe, пустые состояния, форматирование, safe-area. Отклонены светлая тема, чарт-либы, SPA. Онбординг и offline — в backlog.
 - Структура: REST-API вынесен в пакет `api/`; добавлены `bot/keyboards.py`, `core/logging.py`, `migrations/`, `scripts/`, `deploy/`.
 - Автообновление: выбран подход «по кнопке» (pull on demand). Timer, webhook, Actions — в backlog.
+- UX/инфраструктура: `telegram-web-app.js` хостится локально (`webapp/telegram-web-app.js`) и подключается синхронно перед `app.js`; устранена задержка открытия Mini App из-за блокировки `telegram.org` у клиента.

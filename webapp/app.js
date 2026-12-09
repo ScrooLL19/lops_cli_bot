@@ -3,15 +3,17 @@
 let tg = window.Telegram?.WebApp || null;
 const state = { tab: "today", me: null, categories: [], habits: [] };
 
-// Асинхронно подгружаем telegram-web-app.js с коротким таймаутом, чтобы
-// блокировка telegram.org не задерживала открытие приложения.
+// telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и подключается
+// синхронно в index.html — это убирает зависимость от доступности telegram.org.
+// Функция ниже — страховка: если SDK по какой-то причине не загрузился из тега,
+// догружаем локальную копию с коротким таймаутом.
 function loadTelegramSdk(timeoutMs = 1500) {
   return new Promise((resolve) => {
     if (window.Telegram?.WebApp) { resolve(window.Telegram.WebApp); return; }
     let done = false;
     const finish = () => { if (!done) { done = true; resolve(window.Telegram?.WebApp || null); } };
     const s = document.createElement("script");
-    s.src = "https://telegram.org/js/telegram-web-app.js";
+    s.src = "/static/telegram-web-app.js";
     s.async = true;
     s.onload = finish;
     s.onerror = finish;

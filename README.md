@@ -78,7 +78,7 @@ curl -fsSL https://raw.githubusercontent.com/ScrooLL19/lops_cli_bot/main/deploy/
 С заполнением `.env` и постоянным HTTPS-туннелем Cloudflare (нужен домен в Cloudflare):
 
 ```bash
-sudo BOT_TOKEN=123456:ABC... ALLOWED_USERS=210754903 ADMIN_USER_ID=210754903 \
+sudo BOT_TOKEN=123456:ABC... ALLOWED_USERS=123456789 ADMIN_USER_ID=123456789 \
      DOMAIN=lops.example.com bash /opt/lops_cli_bot/deploy/install.sh
 ```
 

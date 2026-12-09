@@ -548,8 +548,8 @@ async function openCategoriesSheet() {
         <div class="list-item">
           <div class="grow"><div class="title">${esc(c.icon)} ${esc(c.name)}</div>
           <div class="sub">${c.type === "income" ? "доход" : "расход"}${c.monthly_limit ? " · лимит " + fmt(c.monthly_limit) : ""}</div></div>
-          <button class="icon" data-catedit="${c.id}">✏️</button>
-          <button class="icon danger" data-catdel="${c.id}">🗑</button>
+          <button class="icon" data-catedit="${c.id}" aria-label="Изменить">✏️</button>
+          <button class="icon danger" data-catdel="${c.id}" aria-label="Удалить">🗑</button>
         </div>`).join("") : '<div class="muted">Категорий нет</div>'}
       <button id="cat-add" class="primary">➕ Добавить категорию</button>
     </div>`;
@@ -635,7 +635,7 @@ async function openTemplatesManageSheet() {
         <div class="list-item">
           <div class="grow"><div class="title">${esc(t.icon)} ${esc(t.title)}</div>
           <div class="sub">${fmt(t.amount)}</div></div>
-          <button class="icon danger" data-tpldel="${t.id}">🗑</button>
+          <button class="icon danger" data-tpldel="${t.id}" aria-label="Удалить">🗑</button>
         </div>`).join("") : '<div class="muted">Шаблонов нет. Создайте шаблон частой траты для добавления одним тапом.</div>'}
       <button id="tpl-add" class="primary">➕ Добавить шаблон</button>
     </div>`;
@@ -822,7 +822,7 @@ async function openHabitTemplatesSheet() {
           <div class="sub">${t.habit_type === "counter"
             ? `цель ${t.target_value} ${esc(t.unit || "")}`
             : t.habit_type === "avoid" ? "негативная" : "отметка"}</div></div>
-          <button class="icon" data-tpl="${i}">➕</button>
+          <button class="icon" data-tpl="${i}" aria-label="Добавить привычку">➕</button>
         </div>`).join("")}
     </div>`;
   $("#sheet").classList.remove("hidden");
@@ -918,7 +918,7 @@ async function openRoutinesManageSheet() {
         <div class="list-item">
           <div class="grow"><div class="title">${esc(r.title)}</div>
           <div class="sub">${(r.items || []).map((i) => esc(i.icon)).join(" ")}</div></div>
-          <button class="icon danger" data-rundel="${r.id}">🗑</button>
+          <button class="icon danger" data-rundel="${r.id}" aria-label="Удалить">🗑</button>
         </div>`).join("") : '<div class="muted">Рутин нет</div>'}
       <button id="routine-add" class="primary">➕ Создать рутину</button>
     </div>`;
@@ -1098,7 +1098,7 @@ async function openRecurringManageSheet() {
           <div class="grow"><div class="title">${esc(r.title)}</div>
           <div class="sub">${r.day_of_month} числа · ${r.type === "income" ? "доход" : "расход"}${r.is_active ? "" : " · выключен"}</div></div>
           <span class="${r.type === "income" ? "amount-income" : "amount-expense"}">${fmt(r.amount)}</span>
-          <button class="icon danger" data-recdel="${r.id}">🗑</button>
+          <button class="icon danger" data-recdel="${r.id}" aria-label="Удалить">🗑</button>
         </div>`).join("") : '<div class="muted">Платежей пока нет. Добавьте первый — бот напомнит о нём автоматически.</div>'}
       <button id="rec-add" class="primary">➕ Добавить платёж</button>
     </div>`;
@@ -1218,11 +1218,14 @@ async function renderNutrition() {
 function renderWater(w) {
   const pct = w.percent || 0;
   const cls = pct >= 100 ? "success" : "";
+  const hint = (w.total_ml || 0) === 0
+    ? '<div class="muted" style="margin-top:6px">Добавьте первый стакан — «+250» или «+500 мл».</div>'
+    : "";
   $("#water-summary").innerHTML = `
     <div class="limit-row"><div class="limit-head"><span>💧 Выпито</span>
       <span class="mono">${w.total_ml} / ${w.target_ml} мл</span></div>
       <div class="progress ${cls}"><span style="width:${Math.min(pct, 100)}%"></span></div>
-      <div class="muted">${pct}%</div></div>`;
+      <div class="muted">${pct}%</div>${hint}</div>`;
 }
 
 function renderWeekly(days, targetCal) {
@@ -1465,7 +1468,7 @@ async function openProductsManageSheet() {
       <div class="list-item">
         <div class="grow"><div class="title">${esc(p.name)}</div>
         <div class="sub">🔥${Math.round(p.calories)} · Б${Math.round(p.protein)} Ж${Math.round(p.fat)} У${Math.round(p.carbs)} (на 100 г)</div></div>
-        <button class="icon danger" data-proddel="${p.id}">🗑</button>
+        <button class="icon danger" data-proddel="${p.id}" aria-label="Удалить">🗑</button>
       </div>`).join("") : '<div class="muted">Ничего не найдено</div>';
     $$("#prod-list [data-proddel]").forEach((b) => b.addEventListener("click", () => {
       confirmDialog("Удалить продукт?", async () => {
@@ -1525,8 +1528,8 @@ function renderDebts(data) {
       <div class="grow"><div class="title">${esc(d.counterparty)}</div>
       <div class="sub">${d.direction === "i_owe" ? "я должен" : "мне должны"}${d.due_date ? " · до " + esc(d.due_date) : ""}</div></div>
       <span class="${d.direction === "i_owe" ? "amount-expense" : "amount-income"}">${fmt(d.amount)}</span>
-      <button class="icon" data-debtsettle="${d.id}" title="Закрыть">✅</button>
-      <button class="icon danger" data-debtdel="${d.id}">🗑</button>
+      <button class="icon" data-debtsettle="${d.id}" title="Закрыть" aria-label="Закрыть">✅</button>
+      <button class="icon danger" data-debtdel="${d.id}" aria-label="Удалить">🗑</button>
     </div>`).join("") : '<div class="muted">Открытых долгов нет</div>';
 
   $$("#debts-list [data-debtsettle]").forEach((b) => b.addEventListener("click", async () => {
@@ -1551,8 +1554,8 @@ async function openDebtsManageSheet() {
           <div class="grow"><div class="title">${esc(d.counterparty)}</div>
           <div class="sub">${d.direction === "i_owe" ? "я должен" : "мне должны"} · ${d.status === "closed" ? "закрыт" : "открыт"}${d.due_date ? " · до " + esc(d.due_date) : ""}</div></div>
           <span class="${d.direction === "i_owe" ? "amount-expense" : "amount-income"}">${fmt(d.amount)}</span>
-          ${d.status === "open" ? `<button class="icon" data-settle="${d.id}">✅</button>` : ""}
-          <button class="icon danger" data-debtdel="${d.id}">🗑</button>
+          ${d.status === "open" ? `<button class="icon" data-settle="${d.id}" aria-label="Закрыть">✅</button>` : ""}
+          <button class="icon danger" data-debtdel="${d.id}" aria-label="Удалить">🗑</button>
         </div>`).join("") : '<div class="muted">Долгов нет</div>'}
       <button id="debt-add" class="primary">➕ Добавить долг</button>
     </div>`;
@@ -1629,8 +1632,8 @@ async function openUsersManageSheet() {
         <div class="list-item">
           <div class="grow"><div class="title">${r.username ? "@" + esc(r.username) : "ID " + r.user_id}</div>
           <div class="sub">id ${r.user_id} · ${esc((r.last_seen || "").slice(0, 16).replace("T", " "))}</div></div>
-          <button class="icon" data-approve="${r.user_id}">✅</button>
-          <button class="icon danger" data-reject="${r.user_id}">✖️</button>
+          <button class="icon" data-approve="${r.user_id}" aria-label="Одобрить">✅</button>
+          <button class="icon danger" data-reject="${r.user_id}" aria-label="Отклонить">✖️</button>
         </div>`).join("") : '<div class="muted">Новых заявок нет</div>'}
       <h3>Разрешённые</h3>
       ${users.length ? users.map((u) => {
@@ -1639,7 +1642,7 @@ async function openUsersManageSheet() {
         <div class="list-item">
           <div class="grow"><div class="title">${u.username ? "@" + esc(u.username) : "ID " + u.user_id}</div>
           <div class="sub">${u.user_id ? "id " + u.user_id : "только по @username"}${u.is_active ? "" : " · отключён"}${isSelf ? " · администратор" : ""}</div></div>
-          ${isSelf ? '<span class="muted" title="Администратора нельзя удалить">🔒</span>' : `<button class="icon danger" data-remove="${u.id}">🗑</button>`}
+          ${isSelf ? '<span class="muted" title="Администратора нельзя удалить">🔒</span>' : `<button class="icon danger" data-remove="${u.id}" aria-label="Удалить">🗑</button>`}
         </div>`;
       }).join("") : '<div class="muted">Пусто — доступ открыт всем</div>'}
       <form id="user-add-form" class="col">
@@ -1783,12 +1786,15 @@ function maybeOnboard() {
       <div class="onb"><b>⚙️ Настройки</b> — бюджет, таймзона, время брифингов.</div>
       <div class="muted">Быстрый ввод трат — прямо в чат бота: <code>350 кофе</code>.</div>
       <button id="onb-ok" class="primary">Понятно</button>
+      <button id="onb-skip" class="ghost">Пропустить</button>
     </div>`;
   $("#sheet").classList.remove("hidden");
-  $("#onb-ok").addEventListener("click", () => {
+  const finishOnboard = () => {
     try { localStorage.setItem("lops_onboarded", "1"); } catch (_) {}
     $("#sheet").classList.add("hidden");
-  });
+  };
+  $("#onb-ok").addEventListener("click", finishOnboard);
+  $("#onb-skip")?.addEventListener("click", finishOnboard);
 }
 
 document.addEventListener("DOMContentLoaded", init);

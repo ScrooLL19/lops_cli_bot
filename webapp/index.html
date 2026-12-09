@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d1117">
   <title>LOPS — Life Ops</title>
-  <link rel="stylesheet" href="/static/style.css?v=16">
+  <link rel="stylesheet" href="/static/style.css?v=18">
   <!-- telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и
        подключается в конце body перед app.js: telegram.org может быть
        недоступен у клиента, локальная копия грузится с нашего домена. -->
@@ -110,9 +110,31 @@
           <button id="nutrition-targets-btn" class="ghost">⚙️ Норма КБЖУ</button>
         </div>
         <div class="card">
+          <h2>Вода</h2>
+          <div id="water-summary"></div>
+          <div class="row">
+            <button id="water-add-250" class="ghost">💧 +250 мл</button>
+            <button id="water-add-500" class="ghost">💧 +500 мл</button>
+          </div>
+          <button id="water-target-btn" class="ghost">⚙️ Норма воды</button>
+        </div>
+        <div class="card">
+          <h2>Калории за неделю</h2>
+          <div id="nutrition-weekly"></div>
+        </div>
+        <div class="card">
+          <h2>Вес</h2>
+          <div id="weight-summary"></div>
+          <div id="weight-chart"></div>
+          <button id="weight-add-btn" class="ghost">➕ Записать вес</button>
+        </div>
+        <div class="card">
           <h2>Приёмы пищи</h2>
           <div id="nutrition-list"></div>
-          <button id="nutrition-add-btn" class="ghost">➕ Добавить еду</button>
+          <div class="row">
+            <button id="nutrition-add-btn" class="ghost">➕ Добавить еду</button>
+            <button id="manage-products-btn" class="ghost">📚 Продукты</button>
+          </div>
         </div>
       </section>
 
@@ -170,6 +192,6 @@
   </div>
 
   <script src="/static/telegram-web-app.js"></script>
-  <script src="/static/app.js?v=16"></script>
+  <script src="/static/app.js?v=18"></script>
 </body>
 </html>

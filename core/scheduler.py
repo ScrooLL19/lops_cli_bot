@@ -85,6 +85,9 @@ async def _send_weekly_report(bot: Bot, user_id: int, period: str) -> None:
     if not await get_db().mark_notified(user_id, "weekly", period):
         return
     await _safe_send(bot, user_id, await notifications.format_weekly_report(user_id))
+    nutrition_text = await notifications.format_nutrition_weekly(user_id)
+    if nutrition_text:
+        await _safe_send(bot, user_id, nutrition_text)
 
 
 async def _check_budget_alerts(bot: Bot, user_id: int, local_dt: datetime) -> None:

@@ -34,6 +34,12 @@ async def add_user(
 
 @router.delete("/users/{entry_id}")
 async def remove_user(entry_id: int, _: TelegramUser = Depends(get_admin_user)) -> dict:
+    entry = await access.get_user(entry_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Запись не найдена")
+    admin_id = get_settings().admin_id
+    if admin_id is not None and entry.get("user_id") is not None and int(entry["user_id"]) == admin_id:
+        raise HTTPException(status_code=400, detail="Нельзя удалить администратора")
     await access.remove_user(entry_id)
     return {"ok": True}
 

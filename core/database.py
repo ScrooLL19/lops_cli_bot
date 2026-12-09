@@ -169,6 +169,47 @@ CREATE TABLE IF NOT EXISTS nutrition_targets (
     FOREIGN KEY (user_id) REFERENCES users(user_id)
 );
 
+-- Справочник продуктов (КБЖУ на 100 г)
+CREATE TABLE IF NOT EXISTS food_products (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    name        TEXT NOT NULL,
+    calories    REAL NOT NULL DEFAULT 0,
+    protein     REAL NOT NULL DEFAULT 0,
+    fat         REAL NOT NULL DEFAULT 0,
+    carbs       REAL NOT NULL DEFAULT 0,
+    is_archived INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+
+-- Учёт воды
+CREATE TABLE IF NOT EXISTS water_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    log_date   TEXT NOT NULL,
+    amount_ml  INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+
+CREATE TABLE IF NOT EXISTS water_targets (
+    user_id   INTEGER PRIMARY KEY,
+    amount_ml INTEGER NOT NULL DEFAULT 2000,
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+
+-- Дневник веса
+CREATE TABLE IF NOT EXISTS weight_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    log_date   TEXT NOT NULL,
+    weight_kg  REAL NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, log_date),
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+
 -- Долги
 CREATE TABLE IF NOT EXISTS debts (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -209,6 +250,9 @@ CREATE INDEX IF NOT EXISTS idx_habit_logs_user_date ON habit_logs(user_id, log_d
 CREATE INDEX IF NOT EXISTS idx_categories_user ON categories(user_id, type);
 CREATE INDEX IF NOT EXISTS idx_notification_log_lookup ON notification_log(user_id, key, period);
 CREATE INDEX IF NOT EXISTS idx_nutrition_user_date ON nutrition_log(user_id, log_date);
+CREATE INDEX IF NOT EXISTS idx_food_products_user ON food_products(user_id, is_archived);
+CREATE INDEX IF NOT EXISTS idx_water_user_date ON water_log(user_id, log_date);
+CREATE INDEX IF NOT EXISTS idx_weight_user_date ON weight_log(user_id, log_date);
 CREATE INDEX IF NOT EXISTS idx_debts_user_status ON debts(user_id, status);
 """
 
@@ -227,6 +271,26 @@ DEFAULT_CATEGORIES: list[tuple[str, str, str, str]] = [
     ("Прочее", "📦", "expense", ""),
     ("Зарплата", "💰", "income", "зарплата,аванс,премия,зп"),
     ("Прочий доход", "🎁", "income", ""),
+]
+
+
+# Стартовый справочник продуктов: (name, calories, protein, fat, carbs) на 100 г.
+DEFAULT_FOOD_PRODUCTS: list[tuple[str, float, float, float, float]] = [
+    ("Овсянка (варёная)", 88, 3.0, 1.7, 15.0),
+    ("Гречка (варёная)", 110, 4.0, 1.1, 21.0),
+    ("Рис (варёный)", 130, 2.7, 0.3, 28.0),
+    ("Куриная грудка", 165, 31.0, 3.6, 0.0),
+    ("Говядина", 250, 26.0, 16.0, 0.0),
+    ("Яйцо куриное", 155, 13.0, 11.0, 1.1),
+    ("Творог 5%", 121, 17.0, 5.0, 3.0),
+    ("Молоко 2.5%", 52, 2.8, 2.5, 4.7),
+    ("Сыр", 350, 25.0, 27.0, 0.0),
+    ("Хлеб", 265, 9.0, 3.2, 49.0),
+    ("Банан", 89, 1.1, 0.3, 23.0),
+    ("Яблоко", 52, 0.3, 0.2, 14.0),
+    ("Картофель", 77, 2.0, 0.1, 17.0),
+    ("Борщ", 60, 3.0, 2.0, 6.0),
+    ("Пицца", 265, 11.0, 10.0, 33.0),
 ]
 
 

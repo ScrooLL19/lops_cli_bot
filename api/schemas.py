@@ -138,6 +138,28 @@ class NutritionTargetsIn(BaseModel):
     carbs: float | None = None
 
 
+class FoodProductIn(BaseModel):
+    name: str
+    calories: float = 0
+    protein: float = 0
+    fat: float = 0
+    carbs: float = 0
+
+
+class WaterIn(BaseModel):
+    amount_ml: int
+    log_date: str | None = None
+
+
+class WaterTargetIn(BaseModel):
+    amount_ml: int
+
+
+class WeightIn(BaseModel):
+    weight_kg: float
+    log_date: str | None = None
+
+
 # --------------------------- Долги ---------------------------
 
 

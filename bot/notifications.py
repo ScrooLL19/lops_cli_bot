@@ -8,7 +8,7 @@ from aiogram.types import InlineKeyboardMarkup
 
 from core.database import get_db
 from core.timeutil import get_tz, local_now
-from modules import finance, habits
+from modules import finance, habits, nutrition
 from bot import keyboards
 
 
@@ -193,4 +193,24 @@ async def format_weekly_report(user_id: int) -> str:
             f"{habit['icon']} <b>{habit['title']}</b>: "
             f"{data['done']}/{data['scheduled']} ({data['percent']}%), 🔥{streak}"
         )
+    return "\n".join(lines)
+
+
+async def format_nutrition_weekly(user_id: int) -> str:
+    """Недельная сводка по калориям (пустая строка, если данных нет)."""
+    days = await nutrition.weekly_summary(user_id, 7)
+    if not any(int(d["calories"]) for d in days):
+        return ""
+    targets = await nutrition.get_targets(user_id)
+    target_cal = float(targets.get("calories") or 0)
+    lines = ["🍽 <b>Питание за неделю</b>"]
+    total = 0
+    for d in days:
+        cal = int(d["calories"])
+        total += cal
+        lines.append(f"• {d['date'][5:]}: 🔥 {cal} ккал")
+    avg = round(total / len(days)) if days else 0
+    tail = f" (норма {round(target_cal)})" if target_cal else ""
+    lines.append("")
+    lines.append(f"Среднее: <b>{avg}</b> ккал/день{tail}")
     return "\n".join(lines)

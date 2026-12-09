@@ -35,8 +35,18 @@ function toast(msg, isError = false) {
   toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
 }
 
+function initDataFromHash() {
+  // Запасной путь: Telegram кладёт initData в хэш URL (#tgWebAppData=...).
+  try {
+    return new URLSearchParams(location.hash.slice(1)).get("tgWebAppData") || "";
+  } catch (_) {
+    return "";
+  }
+}
+
 async function api(path, options = {}) {
-  const headers = { "X-Telegram-Init-Data": tg?.initData || "", ...(options.headers || {}) };
+  const initData = tg?.initData || initDataFromHash();
+  const headers = { "X-Telegram-Init-Data": initData, ...(options.headers || {}) };
   if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   const res = await fetch(path, { ...options, headers });
   if (res.status === 401) {
@@ -312,7 +322,17 @@ async function init() {
     tg?.expand?.();
     tg?.disableVerticalSwipes?.();
   } catch (_) {}
+
+  // Временная диагностика окружения Telegram (видно в шапке).
+  const diag =
+    `tg=${tg ? "да" : "нет"} init=${tg?.initData ? tg.initData.length : 0} ` +
+    `hash=${location.hash ? "да" : "нет"} plt=${tg?.platform || "-"}`;
+  $("#version").textContent = diag;
+
   setupHandlers();
+  if (!(tg?.initData || initDataFromHash())) {
+    toast("initData недоступен — откройте дашборд кнопкой в боте", true);
+  }
   await loadTab("today");
 }
 

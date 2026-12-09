@@ -1,0 +1,49 @@
+"""Тесты парсера финансов и форматирования."""
+
+from __future__ import annotations
+
+from api.schemas import rubles_to_cents
+from modules.finance import INCOME, format_money, parse_transaction
+
+
+def test_parse_expense_plain() -> None:
+    result = parse_transaction("350 кофе")
+    assert result is not None
+    assert result.type == "expense"
+    assert result.amount_cents == 35000
+    assert result.comment == "кофе"
+
+
+def test_parse_income_plus() -> None:
+    result = parse_transaction("+50000 аванс")
+    assert result is not None
+    assert result.type == INCOME
+    assert result.amount_cents == 5000000
+
+
+def test_parse_with_decimals_and_spaces() -> None:
+    assert parse_transaction("1500.50 такси").amount_cents == 150050
+    assert parse_transaction("1 500 продукты").amount_cents == 150000
+
+
+def test_parse_negative_sign() -> None:
+    result = parse_transaction("-350 кофе")
+    assert result is not None
+    assert result.type == "expense"
+    assert result.amount_cents == 35000
+
+
+def test_parse_invalid() -> None:
+    assert parse_transaction("привет") is None
+    assert parse_transaction("") is None
+    assert parse_transaction("0") is None
+
+
+def test_format_money() -> None:
+    assert format_money(150050).endswith("₽")
+    assert "1 500" in format_money(150000)
+
+
+def test_rubles_to_cents() -> None:
+    assert rubles_to_cents(1.5) == 150
+    assert rubles_to_cents(None) is None

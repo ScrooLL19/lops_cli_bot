@@ -1,0 +1,21 @@
+[Unit]
+Description=LOPS — Life Ops Bot & Mini App
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Пользователь Orange Pi (при необходимости измените)
+User=pi
+Group=pi
+WorkingDirectory=/opt/lops_cli_bot
+EnvironmentFile=/opt/lops_cli_bot/.env
+ExecStart=/opt/lops_cli_bot/venv/bin/python /opt/lops_cli_bot/main.py
+Restart=always
+RestartSec=5
+# Логи
+StandardOutput=append:/opt/lops_cli_bot/logs/lops.log
+StandardError=append:/opt/lops_cli_bot/logs/lops.log
+
+[Install]
+WantedBy=multi-user.target

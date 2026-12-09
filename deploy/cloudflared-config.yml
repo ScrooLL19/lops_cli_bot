@@ -1,0 +1,12 @@
+# LOPS — конфигурация cloudflared (HTTPS-туннель к Mini App)
+# Разместите в ~/.cloudflared/config.yml и замените значения.
+# Создание туннеля:  cloudflared tunnel create lops
+# DNS:               cloudflared tunnel route dns lops lops.example.com
+
+tunnel: lops
+credentials-file: /home/pi/.cloudflared/REPLACE_WITH_TUNNEL_ID.json
+
+ingress:
+  - hostname: lops.example.com
+    service: http://localhost:8080
+  - service: http_status:404

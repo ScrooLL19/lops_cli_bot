@@ -1,0 +1,69 @@
+"""Inline-клавиатуры для Telegram-бота LOPS."""
+
+from __future__ import annotations
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+
+# Форматы callback_data:
+#   tx:cancel:<transaction_id>
+#   habit:done:<habit_id>:<log_date>
+#   habit:step:<habit_id>:<log_date>
+#   habit:snooze:<habit_id>
+#   habit:skip:<habit_id>:<log_date>
+#   rec:pay:<recurring_id>
+
+
+def transaction_actions(transaction_id: int) -> InlineKeyboardMarkup:
+    """Кнопка отмены ошибочной записи."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="↩️ Отменить запись", callback_data=f"tx:cancel:{transaction_id}"
+                )
+            ]
+        ]
+    )
+
+
+def habit_actions(habit_id: int, log_date: str, is_counter: bool) -> InlineKeyboardMarkup:
+    """Кнопки отметки привычки в напоминании/чек-ине."""
+    row: list[InlineKeyboardButton] = [
+        InlineKeyboardButton(text="✅ Готово", callback_data=f"habit:done:{habit_id}:{log_date}")
+    ]
+    if is_counter:
+        row.append(
+            InlineKeyboardButton(text="➕ Шаг", callback_data=f"habit:step:{habit_id}:{log_date}")
+        )
+    keyboard = [row]
+    keyboard.append(
+        [
+            InlineKeyboardButton(text="⏰ Отложить", callback_data=f"habit:snooze:{habit_id}"),
+            InlineKeyboardButton(text="⏭ Пропустить", callback_data=f"habit:skip:{habit_id}:{log_date}"),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=keyboard)
+
+
+def recurring_actions(recurring_id: int) -> InlineKeyboardMarkup:
+    """Кнопка быстрой фиксации оплаты регулярного платежа."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✅ Оплачено", callback_data=f"rec:pay:{recurring_id}"
+                )
+            ]
+        ]
+    )
+
+
+def main_menu(webapp_url: str | None) -> InlineKeyboardMarkup | None:
+    """Кнопка открытия Mini App (если задан WEBAPP_URL)."""
+    if not webapp_url or not webapp_url.startswith("https://"):
+        return None
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="📊 Открыть дашборд", web_app=WebAppInfo(url=webapp_url))]
+        ]
+    )

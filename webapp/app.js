@@ -916,40 +916,39 @@ async function renderSettings() {
 
 /* --------------------------- Обработчики --------------------------- */
 
-async function openHabitTemplatesSheet() {
-  const templates = await api("/api/habits/templates");
-  $("#sheet-title").textContent = "Шаблоны привычек";
-  $("#sheet-content").innerHTML = `
-    <div class="col">
-      ${templates.map((t, i) => `
-        <div class="list-item">
-          <div class="grow"><div class="title">${esc(t.icon)} ${esc(t.title)}</div>
-          <div class="sub">${t.habit_type === "counter"
-            ? `цель ${t.target_value} ${esc(t.unit || "")}`
-            : t.habit_type === "avoid" ? "негативная" : "отметка"}</div></div>
-          <button class="icon" data-tpl="${i}" aria-label="Добавить привычку">➕</button>
-        </div>`).join("")}
-    </div>`;
-  $("#sheet").classList.remove("hidden");
-  $$("#sheet-content [data-tpl]").forEach((b) => b.addEventListener("click", async () => {
-    const t = templates[Number(b.dataset.tpl)];
-    await api("/api/habits", {
-      method: "POST",
-      body: JSON.stringify({
-        title: t.title,
-        icon: t.icon,
-        habit_type: t.habit_type,
-        target_value: t.target_value || 1,
-        step_value: t.step_value || 1,
-        unit: t.unit || "",
-        schedule_type: t.schedule_type,
-        schedule_value: t.schedule_value || [0, 1, 2, 3, 4, 5, 6],
-      }),
-    });
-    haptic("medium"); toast("Привычка добавлена");
-    $("#sheet").classList.add("hidden");
-    await renderHabits();
-  }));
+/* --------------------------- Генератор напоминаний --------------------------- */
+
+function hhmmToMin(t) {
+  const [hh, mm] = String(t || "").split(":").map((x) => parseInt(x, 10) || 0);
+  return hh * 60 + mm;
+}
+
+function minToHhmm(m) {
+  const norm = ((Math.round(m) % 1440) + 1440) % 1440;
+  return String(Math.floor(norm / 60)).padStart(2, "0") + ":" + String(norm % 60).padStart(2, "0");
+}
+
+// N равномерных напоминаний в окне [from, to] (первое — в начале окна), округление до получаса.
+function generateRemindersEven(count, from, to) {
+  const start = hhmmToMin(from);
+  const end = hhmmToMin(to);
+  const n = Math.max(1, Math.min(24, count | 0));
+  if (end <= start) return [];
+  const step = (end - start) / n;
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(minToHhmm(Math.round((start + step * i) / 30) * 30));
+  return Array.from(new Set(out)).sort();
+}
+
+// Напоминания с фиксированным интервалом (минуты) в окне [from, to].
+function generateRemindersEvery(minutes, from, to) {
+  const start = hhmmToMin(from);
+  const end = hhmmToMin(to);
+  const stepMin = Math.max(30, minutes | 0);
+  if (end <= start) return [];
+  const out = [];
+  for (let m = start; m <= end; m += stepMin) out.push(minToHhmm(m));
+  return Array.from(new Set(out)).sort();
 }
 
 function openHabitActionsSheet(h) {
@@ -1063,10 +1062,12 @@ function openRoutineSheet() {
   });
 }
 
-function openHabitSheet(habit = null) {
+async function openHabitSheet(habit = null) {
   const h = habit || {};
   const isEdit = !!habit;
-  const ICONS = ["✅", "💧", "🏃", "📚", "🧘", "😴", "🥗", "🚭", "💪", "🎯", "🎸", "🧹"];
+  const templates = isEdit ? [] : await api("/api/habits/templates").catch(() => []);
+  const ICONS = ["✅", "💧", "🏃", "📚", "🧘", "😴", "🥗", "🚭", "💪", "🎯", "🎸", "🧹",
+                 "🤸", "🚶", "🏋️", "🚫", "🇬🇧", "📝"];
   const WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
   let chosenIcon = h.icon || "✅";
   let selectedWd = (Array.isArray(h.schedule_value) ? h.schedule_value : [0, 1, 2, 3, 4, 5, 6]).slice();
@@ -1074,6 +1075,13 @@ function openHabitSheet(habit = null) {
   $("#sheet-title").textContent = isEdit ? "Изменить привычку" : "Новая привычка";
   $("#sheet-content").innerHTML = `
     <form id="habit-form" class="col">
+      ${(!isEdit && templates.length) ? `
+      <label>Из шаблона
+        <select id="hb-template">
+          <option value="">— начать с нуля —</option>
+          ${templates.map((t, i) => `<option value="${i}">${esc(t.icon)} ${esc(t.title)}</option>`).join("")}
+        </select>
+      </label>` : ""}
       <label>Название
         <input id="hb-title" type="text" value="${esc(h.title || "")}" placeholder="Например, Выпить воды" required>
       </label>
@@ -1112,6 +1120,25 @@ function openHabitSheet(habit = null) {
         <input id="hb-weekly-val" type="number" min="1" max="7" value="${typeof h.schedule_value === "number" ? h.schedule_value : 3}">
       </label>
       <div class="field-label">Напоминания</div>
+      <div class="chips">
+        <button type="button" class="chip" data-preset="interval:120">Каждые 2 ч</button>
+        <button type="button" class="chip" data-preset="interval:180">Каждые 3 ч</button>
+        <button type="button" class="chip" data-preset="count:3">3×/день</button>
+        <button type="button" class="chip" data-preset="count:8">8×/день</button>
+        <button type="button" id="hb-remind-goal" class="chip hidden">🎯 По цели</button>
+      </div>
+      <div class="row">
+        <label>Раз в день
+          <input id="hb-remind-count" type="number" min="1" max="24" value="3">
+        </label>
+        <label>Окно с
+          <input id="hb-remind-from" type="time" value="09:00">
+        </label>
+        <label>по
+          <input id="hb-remind-to" type="time" value="21:00">
+        </label>
+      </div>
+      <button type="button" id="hb-remind-gen" class="ghost">🪄 Распределить по окну</button>
       <div id="hb-remind-chips" class="chips"></div>
       <div class="row">
         <input id="hb-remind-input" type="time" value="08:00">
@@ -1125,7 +1152,10 @@ function openHabitSheet(habit = null) {
   typeSel.value = h.habit_type || "boolean";
   const schedSel = $("#hb-schedule");
   schedSel.value = h.schedule_type || "daily";
-  const syncType = () => $("#hb-counter").classList.toggle("hidden", typeSel.value !== "counter");
+  const syncType = () => {
+    $("#hb-counter").classList.toggle("hidden", typeSel.value !== "counter");
+    $("#hb-remind-goal").classList.toggle("hidden", typeSel.value !== "counter");
+  };
   const syncSched = () => {
     $("#hb-daily").classList.toggle("hidden", schedSel.value !== "daily");
     $("#hb-weekly").classList.toggle("hidden", schedSel.value !== "weekly_target");
@@ -1133,10 +1163,17 @@ function openHabitSheet(habit = null) {
   syncType(); syncSched();
   typeSel.addEventListener("change", syncType);
   schedSel.addEventListener("change", syncSched);
-  $$("#habit-form .icon-opt").forEach((b) => b.addEventListener("click", () => {
-    chosenIcon = b.dataset.icon;
-    $$("#habit-form .icon-opt").forEach((x) => x.classList.toggle("active", x === b));
-  }));
+
+  const setIcon = (ic) => {
+    chosenIcon = ic;
+    $$("#habit-form .icon-opt").forEach((x) => x.classList.toggle("active", x.dataset.icon === ic));
+  };
+  $$("#habit-form .icon-opt").forEach((b) => b.addEventListener("click", () => setIcon(b.dataset.icon)));
+
+  const setWeekdays = (days) => {
+    selectedWd = (Array.isArray(days) ? days : [0, 1, 2, 3, 4, 5, 6]).slice();
+    $$("#habit-form .wd-opt").forEach((b) => b.classList.toggle("active", selectedWd.includes(Number(b.dataset.wd))));
+  };
   $$("#habit-form .wd-opt").forEach((b) => b.addEventListener("click", () => {
     const wd = Number(b.dataset.wd);
     if (selectedWd.includes(wd)) selectedWd = selectedWd.filter((x) => x !== wd);
@@ -1144,7 +1181,25 @@ function openHabitSheet(habit = null) {
     b.classList.toggle("active");
   }));
 
-  // Напоминания: выбор времени через time-picker + чипсы (вместо строки через запятую).
+  // Предзаполнение формы из шаблона (создание привычки, а не «вслепую»).
+  const applyTemplate = (t) => {
+    if (!t) return;
+    $("#hb-title").value = t.title || "";
+    setIcon(t.icon || chosenIcon);
+    typeSel.value = t.habit_type || "boolean";
+    $("#hb-target").value = t.target_value || 1;
+    $("#hb-unit").value = t.unit || "";
+    schedSel.value = t.schedule_type || "daily";
+    if (schedSel.value === "weekly_target") $("#hb-weekly-val").value = t.schedule_value || 3;
+    else setWeekdays(t.schedule_value);
+    syncType(); syncSched();
+  };
+  const tplSel = $("#hb-template");
+  if (tplSel) tplSel.addEventListener("change", (e) => {
+    applyTemplate(e.target.value === "" ? null : templates[Number(e.target.value)]);
+  });
+
+  // Напоминания: генератор «N раз в день + окно» и пресеты + ручное добавление.
   const renderRemind = () => {
     const box = $("#hb-remind-chips");
     box.innerHTML = remindTimes.length
@@ -1161,9 +1216,23 @@ function openHabitSheet(habit = null) {
     const norm = val.padStart(5, "0");
     if (!remindTimes.includes(norm)) { remindTimes.push(norm); remindTimes.sort(); renderRemind(); }
   };
+  const genFromWindow = (count) => {
+    remindTimes = generateRemindersEven(count, $("#hb-remind-from").value, $("#hb-remind-to").value);
+    renderRemind();
+  };
   renderRemind();
   $("#hb-remind-add").addEventListener("click", addRemind);
   $("#hb-remind-input").addEventListener("change", addRemind);
+  $("#hb-remind-gen").addEventListener("click", () => genFromWindow(parseInt($("#hb-remind-count").value, 10) || 1));
+  $("#hb-remind-goal").addEventListener("click", () => genFromWindow(parseInt($("#hb-target").value, 10) || 1));
+  $$("#habit-form [data-preset]").forEach((b) => b.addEventListener("click", () => {
+    const [kind, val] = b.dataset.preset.split(":");
+    const from = $("#hb-remind-from").value, to = $("#hb-remind-to").value;
+    remindTimes = kind === "count"
+      ? generateRemindersEven(Number(val), from, to)
+      : generateRemindersEvery(Number(val), from, to);
+    renderRemind();
+  }));
 
   $("#habit-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1802,7 +1871,6 @@ async function openUsersManageSheet() {
 function setupHandlers() {
   $$(".tabbtn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   $("#add-habit-btn").addEventListener("click", () => openHabitSheet());
-  $("#habit-templates-btn").addEventListener("click", openHabitTemplatesSheet);
   $("#manage-recurring-btn").addEventListener("click", openRecurringManageSheet);
   $("#manage-categories-btn").addEventListener("click", openCategoriesSheet);
   $("#manage-templates-btn").addEventListener("click", openTemplatesManageSheet);

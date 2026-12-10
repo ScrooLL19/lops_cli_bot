@@ -1,14 +1,8 @@
-"""Inline- и reply-клавиатуры для Telegram-бота LOPS."""
+"""Inline-клавиатуры для Telegram-бота LOPS."""
 
 from __future__ import annotations
 
-from aiogram.types import (
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    KeyboardButton,
-    ReplyKeyboardMarkup,
-    WebAppInfo,
-)
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 # Форматы callback_data:
 #   nav:<section>                     (today/balance/stats/food/water/debts)
@@ -169,14 +163,3 @@ def templates_keyboard(templates: list[dict]) -> InlineKeyboardMarkup | None:
     if row:
         rows.append(row)
     return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def dashboard_reply_keyboard(webapp_url: str | None) -> ReplyKeyboardMarkup | None:
-    """Постоянная reply-кнопка «📊 Дашборд» у строки ввода (открывает Mini App)."""
-    if not webapp_url or not webapp_url.startswith("https://"):
-        return None
-    return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text="📊 Дашборд", web_app=WebAppInfo(url=webapp_url))]],
-        resize_keyboard=True,
-        is_persistent=True,
-    )

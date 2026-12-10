@@ -124,9 +124,7 @@ async def _notify_startup(bot: Bot, webapp_url: str) -> None:
         header += f'\n📊 Mini App: <a href="{webapp_url}">открыть</a>'
 
     async def _send_header() -> None:
-        await bot.send_message(
-            admin_id, header, reply_markup=keyboards.dashboard_reply_keyboard(webapp_url)
-        )
+        await bot.send_message(admin_id, header)
 
     async def _send_help() -> None:
         # Приветствие и справка — тот же текст, что и по команде /help.

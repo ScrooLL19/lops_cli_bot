@@ -622,8 +622,15 @@ async def _handle_food(message: Message, food: media_stub.FoodResult) -> None:
         f"🔥 {food.calories:.0f} ккал · Б {food.protein:.0f} · "
         f"Ж {food.fat:.0f} · У {food.carbs:.0f}"
     )
+    details: list[str] = []
     if food.weight:
-        macros += f" · {food.weight:.0f} г"
+        details.append(f"{food.weight:.0f} г")
+    if food.cooking_method:
+        details.append(html.escape(food.cooking_method))
+    if food.dressing and food.dressing.lower() not in ("нет", "без заправки", "-"):
+        details.append(f"заправка: {html.escape(food.dressing)}")
+    if details:
+        macros += " · " + " · ".join(details)
     text = (
         f"🍽 <b>{html.escape(name)}</b>\n"
         f"{macros}\n\n"

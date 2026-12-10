@@ -32,8 +32,14 @@ GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 RECOGNITION_PROMPT = (
     "Определи содержимое изображения. "
     "Если это кассовый чек — вызови функцию extract_receipt. "
-    "Если это еда или блюдо — вызови функцию extract_food и обязательно оцени "
-    "примерный вес порции и КБЖУ (калории, белки, жиры, углеводы). "
+    "Если это еда, блюдо или напиток — вызови функцию extract_food и заполни все поля. "
+    "Вес порции обязателен: если он не указан, оцени его по ориентирам — "
+    "тарелка ≈ 300–400 г, чашка/кружка ≈ 200–250 мл, стакан ≈ 200 мл, "
+    "ладонь мяса или рыбы ≈ 120–150 г, порция гарнира ≈ 150–200 г. "
+    "Учитывай способ приготовления и заправку: жареное, с маслом, майонезом или соусом "
+    "калорийнее, чем варёное, на пару или гриль. "
+    "КБЖУ возвращай суммарно для всей видимой порции, а не на 100 г. "
+    "Для сложных блюд (суп, салат, паста, гарнир с мясом) перечисли основные ингредиенты с весом. "
     "Если на изображении ни чек, ни еда — не вызывай функции, а коротко ответь текстом."
 )
 
@@ -63,20 +69,46 @@ RECEIPT_FUNCTION = {
 FOOD_FUNCTION = {
     "name": "extract_food",
     "description": (
-        "Вернуть данные о блюде/еде на фото. Обязательно оцени вес порции и КБЖУ "
-        "(калории, белки, жиры, углеводы) — не оставляй эти поля пустыми."
+        "Вернуть данные о блюде/еде на фото. Обязательно укажи вес порции и КБЖУ "
+        "(калории, белки, жиры, углеводы) — суммарно для всей видимой порции, а не на 100 г. "
+        "Не оставляй эти поля пустыми."
     ),
     "parameters": {
         "type": "object",
         "properties": {
-            "dish": {"type": "string", "description": "Название блюда"},
-            "weight": {"type": "number", "description": "Примерный вес порции, граммы"},
-            "calories": {"type": "number", "description": "Калорийность порции, ккал"},
-            "protein": {"type": "number", "description": "Белки в порции, г"},
-            "fat": {"type": "number", "description": "Жиры в порции, г"},
-            "carbs": {"type": "number", "description": "Углеводы в порции, г"},
+            "dish": {"type": "string", "description": "Название блюда или напитка"},
+            "weight": {
+                "type": "number",
+                "description": "Примерный вес порции, граммы (обязательное поле)",
+            },
+            "calories": {"type": "number", "description": "Калорийность всей порции, ккал"},
+            "protein": {"type": "number", "description": "Белки во всей порции, г"},
+            "fat": {"type": "number", "description": "Жиры во всей порции, г"},
+            "carbs": {"type": "number", "description": "Углеводы во всей порции, г"},
+            "cooking_method": {
+                "type": "string",
+                "description": (
+                    "Способ приготовления: варёное/жареное/тушёное/запечённое/на пару/гриль/сырое"
+                ),
+            },
+            "dressing": {
+                "type": "string",
+                "description": "Заправка или соус: масло, майонез, соус, заправка или 'нет'",
+            },
+            "ingredients": {
+                "type": "array",
+                "description": "Основные ингредиенты сложного блюда с весом (если применимо)",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Название ингредиента"},
+                        "weight": {"type": "number", "description": "Вес ингредиента, граммы"},
+                    },
+                    "required": ["name"],
+                },
+            },
         },
-        "required": ["dish", "calories", "protein", "fat", "carbs"],
+        "required": ["dish", "weight", "calories", "protein", "fat", "carbs"],
     },
 }
 
@@ -106,6 +138,9 @@ class FoodResult:
     protein: float = 0.0
     fat: float = 0.0
     carbs: float = 0.0
+    cooking_method: str = ""
+    dressing: str = ""
+    ingredients: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -245,6 +280,16 @@ def _build_food(data: dict) -> FoodResult:
         protein=_to_float(data.get("protein")),
         fat=_to_float(data.get("fat")),
         carbs=_to_float(data.get("carbs")),
+        cooking_method=str(data.get("cooking_method", "") or "").strip(),
+        dressing=str(data.get("dressing", "") or "").strip(),
+        ingredients=[
+            {
+                "name": str(item.get("name", "") or "").strip(),
+                "weight": _to_float(item.get("weight")),
+            }
+            for item in (data.get("ingredients") or [])
+            if isinstance(item, dict)
+        ],
     )
     # Если модель не вернула калории, но дала БЖУ — оценим по коэффициентам Этуотера.
     if food.calories <= 0 and (food.protein or food.fat or food.carbs):

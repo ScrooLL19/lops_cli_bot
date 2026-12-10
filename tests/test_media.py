@@ -128,3 +128,49 @@ def test_build_food_derives_calories_from_macros() -> None:
     """Если калории не пришли, но есть БЖУ — оцениваем по коэффициентам Этуотера."""
     food = _build_food({"dish": "Курица", "protein": 10, "fat": 5, "carbs": 20})
     assert food.calories == 165  # 10*4 + 5*9 + 20*4
+
+
+def test_build_food_with_cooking_details() -> None:
+    """Способ приготовления, заправка и ингредиенты разбираются в FoodResult."""
+    food = _build_food(
+        {
+            "dish": "Курица с рисом",
+            "weight": 350,
+            "calories": 520,
+            "protein": 30,
+            "fat": 15,
+            "carbs": 55,
+            "cooking_method": "жареное",
+            "dressing": "масло",
+            "ingredients": [
+                {"name": "курица", "weight": 150},
+                {"name": "рис", "weight": "200 г"},
+            ],
+        }
+    )
+    assert food.cooking_method == "жареное"
+    assert food.dressing == "масло"
+    assert len(food.ingredients) == 2
+    assert food.ingredients[0]["name"] == "курица"
+    assert food.ingredients[0]["weight"] == 150
+    assert food.ingredients[1]["weight"] == 200
+
+
+def test_build_food_new_fields_default_empty() -> None:
+    """Без новых полей FoodResult заполняется дефолтами (обратная совместимость)."""
+    food = _build_food({"dish": "Яблоко", "calories": 50})
+    assert food.cooking_method == ""
+    assert food.dressing == ""
+    assert food.ingredients == []
+
+
+def test_food_function_requires_weight() -> None:
+    """Вес порции теперь обязателен в схеме функции extract_food."""
+    from modules.media_stub import FOOD_FUNCTION
+
+    required = FOOD_FUNCTION["parameters"]["required"]
+    assert "weight" in required
+    props = FOOD_FUNCTION["parameters"]["properties"]
+    assert "cooking_method" in props
+    assert "dressing" in props
+    assert "ingredients" in props

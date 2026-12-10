@@ -465,8 +465,52 @@ async def checklist_for_part(user_id: int, part: str) -> list[dict]:
     return [item for item in await today_checklist(user_id) if matches_part_of_day(item, part)]
 
 
+def _hhmm_to_min(value: str) -> int | None:
+    """Перевести 'HH:MM' в минуты от начала суток (None при неверном формате)."""
+    try:
+        hh, mm = str(value).split(":")
+        return int(hh) * 60 + int(mm)
+    except (ValueError, AttributeError):
+        return None
+
+
+def is_on_pace(habit: dict, value: int, now_hhmm: str) -> bool:
+    """Идёт ли счётчик в графике к текущему моменту (адаптивные напоминания).
+
+    Применимо только к счётчикам с несколькими напоминаниями в день: сравниваем
+    текущий прогресс с ожидаемым (пропорционально прошедшей части окна). Если факт
+    не отстаёт от темпа — очередное напоминание можно пропустить, чтобы не дёргать.
+
+    Окно — от первого до последнего напоминания; ожидание = ``target * elapsed / total``.
+    В самом начале окна (elapsed = 0) напоминание не пропускается.
+    """
+    if habit.get("habit_type") != COUNTER:
+        return False
+    times = habit.get("remind_times") or []
+    if len(times) < 2:
+        return False
+    target = int(habit.get("target_value") or 0)
+    if target <= 0:
+        return False
+    marks = [m for m in (_hhmm_to_min(t) for t in times) if m is not None]
+    if len(marks) < 2:
+        return False
+    start, end = min(marks), max(marks)
+    total = end - start
+    if total <= 0:
+        return False
+    now = _hhmm_to_min(now_hhmm)
+    if now is None:
+        return False
+    elapsed = max(0, min(now - start, total))
+    expected = target * elapsed / total
+    # Пропускаем, если не отстаём от темпа. В начале окна (expected = 0)
+    # не дёргаем только при нулевом прогрессе; если уже что-то сделано — молчим.
+    return value >= expected and (expected > 0 or value > 0)
+
+
 async def habits_due_now(user_id: int, local_dt: datetime | None = None) -> list[dict]:
-    """Привычки, для которых наступило время напоминания."""
+    """Привычки, для которых наступило время напоминания (с учётом темпа)."""
     tz_name = await _user_tz(user_id)
     local_dt = local_dt or local_now(tz_name)
     hhmm = local_dt.strftime("%H:%M")
@@ -479,7 +523,11 @@ async def habits_due_now(user_id: int, local_dt: datetime | None = None) -> list
         log = await get_log(habit["id"], target.isoformat())
         if log and log["status"] in (STATUS_DONE, STATUS_FROZEN, STATUS_SKIPPED):
             continue
-        if habit["habit_type"] == COUNTER and log and int(log["value"]) >= int(habit["target_value"]):
+        value = int(log["value"]) if log else 0
+        if habit["habit_type"] == COUNTER and value >= int(habit["target_value"]):
+            continue
+        # Адаптивно: не беспокоим, если счётчик идёт в графике.
+        if is_on_pace(habit, value, hhmm):
             continue
         result.append(habit)
     return result

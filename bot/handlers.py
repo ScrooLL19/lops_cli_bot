@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import html
 import json
+import re
+from datetime import timedelta, timezone
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
@@ -14,6 +16,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKey
 from core import access
 from core.database import get_db
 from core.logging import get_logger
+from core.timeutil import local_now
 from modules import finance, habits, media_stub, nutrition
 from bot import keyboards, notifications
 
@@ -34,14 +37,17 @@ HELP_TEXT = (
     "Пишите мне операции одной строкой:\n"
     "• <code>350 кофе</code> или <code>кофе 350</code> — расход\n"
     "• <code>+50000 аванс</code> или <code>зарплата 50000</code> — доход\n"
-    "• <code>1500.50 такси</code> — с копейками\n\n"
-    "📷 Пришлите фото чека или еды — распознаю и запишу автоматически.\n\n"
+    "• <code>5к такси</code>, <code>1500.50</code> — «к/тыс» и копейки\n"
+    "• <code>вчера 500 продукты</code> — запись на вчера\n\n"
+    "📷 Пришлите фото чека или еды — распознаю и запишу автоматически.\n"
+    "💧 Вода/вес текстом: <code>вода 250</code>, <code>вес 80</code>.\n\n"
     "Команды:\n"
     "/today — сводка на сегодня\n"
     "/balance — баланс за месяц\n"
     "/stats — статистика за месяц\n"
     "/food — КБЖУ за сегодня\n"
     "/water — вода за сегодня (/water 250 — добавить)\n"
+    "/weight — вес (/weight 80 — записать)\n"
     "/debts — долги\n"
     "/report — отчёт за месяц в Excel\n"
     "/help — эта справка\n\n"
@@ -263,6 +269,25 @@ async def cmd_water(message: Message) -> None:
     )
 
 
+@router.message(Command("weight"))
+async def cmd_weight(message: Message) -> None:
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    await _ensure_user(message)
+    parts = (message.text or "").split(maxsplit=1)
+    value: float | None = None
+    if len(parts) > 1:
+        try:
+            value = float(parts[1].strip().replace(",", "."))
+        except ValueError:
+            value = None
+    if value and value > 0:
+        await nutrition.set_weight(message.from_user.id, value)
+        await message.answer(f"⚖️ Вес записан: <b>{value:g} кг</b>")
+        return
+    await message.answer("⚖️ Укажите вес, например <code>/weight 80</code>.")
+
+
 def _format_debts(debts: list[dict]) -> str:
     if not debts:
         return "💳 Долгов нет."
@@ -278,6 +303,52 @@ def _format_debts(debts: list[dict]) -> str:
             line += f" · до {debt['due_date']}"
         lines.append(line)
     return "\n".join(lines)
+
+
+async def _created_at_for_offset(user_id: int, day_offset: int) -> str | None:
+    """UTC-метка операции для относительной даты (None — текущее время)."""
+    if not day_offset:
+        return None
+    row = await get_db().fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))
+    tz_name = row["timezone"] if row else "Asia/Krasnoyarsk"
+    moment = local_now(tz_name) + timedelta(days=day_offset)
+    return moment.astimezone(timezone.utc).isoformat()
+
+
+async def _day_label(user_id: int, day_offset: int) -> str:
+    """Локальная дата (дд.мм) операции со смещением."""
+    row = await get_db().fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))
+    tz_name = row["timezone"] if row else "Asia/Krasnoyarsk"
+    return (local_now(tz_name) + timedelta(days=day_offset)).strftime("%d.%m")
+
+
+async def _handle_nutrition_text(message: Message) -> bool:
+    """Текстовый ввод воды/веса: «вода 250», «вес 80». True — обработано."""
+    text = (message.text or "").strip()
+    low = text.lower()
+    is_water = bool(re.match(r"^вод[аыу]?\b", low))
+    is_weight = bool(re.match(r"^вес\b", low))
+    if not (is_water or is_weight):
+        return False
+    user_id = message.from_user.id
+    num = re.search(r"\d+(?:[.,]\d+)?", text)
+    if is_water:
+        prefix = ""
+        if num:
+            amount = int(float(num.group().replace(",", ".")))
+            await nutrition.add_water(user_id, amount)
+            prefix = f"💧 Добавлено {amount} мл\n"
+        await message.answer(
+            prefix + await _water_text(user_id), reply_markup=keyboards.nutrition_keyboard()
+        )
+        return True
+    if num:
+        value = float(num.group().replace(",", "."))
+        await nutrition.set_weight(user_id, value)
+        await message.answer(f"⚖️ Вес записан: <b>{value:g} кг</b>")
+    else:
+        await message.answer("⚖️ Укажите вес, например <code>вес 80</code>.")
+    return True
 
 
 async def _build_tx_confirmation(user_id: int, tx_id: int) -> str:
@@ -303,7 +374,11 @@ async def _handle_new_transaction(message: Message, parsed: finance.ParsedTransa
     """Сохранить операцию или уточнить тип, если он неоднозначен."""
     user_id = message.from_user.id
     if not parsed.type_explicit:
-        _pending[user_id] = {"amount_cents": parsed.amount_cents, "comment": parsed.comment}
+        _pending[user_id] = {
+            "amount_cents": parsed.amount_cents,
+            "comment": parsed.comment,
+            "day_offset": parsed.day_offset,
+        }
         detail = f"\nКомментарий: {html.escape(parsed.comment)}" if parsed.comment else ""
         await message.answer(
             "🤔 Это трата или поступление?\n"
@@ -313,13 +388,19 @@ async def _handle_new_transaction(message: Message, parsed: finance.ParsedTransa
         return
 
     category_id = await finance.resolve_category(user_id, parsed.comment, parsed.type)
+    created_at = await _created_at_for_offset(user_id, parsed.day_offset)
     tx_id = await finance.add_transaction(
-        user_id, parsed.type, parsed.amount_cents, category_id, parsed.comment
+        user_id,
+        parsed.type,
+        parsed.amount_cents,
+        category_id,
+        parsed.comment,
+        created_at=created_at,
     )
-    await message.answer(
-        await _build_tx_confirmation(user_id, tx_id),
-        reply_markup=keyboards.transaction_actions(tx_id),
-    )
+    text = await _build_tx_confirmation(user_id, tx_id)
+    if parsed.day_offset:
+        text += f"\nДата: {await _day_label(user_id, parsed.day_offset)}"
+    await message.answer(text, reply_markup=keyboards.transaction_actions(tx_id))
     await _maybe_alert_limits(user_id, message)
 
 
@@ -354,6 +435,9 @@ async def handle_text(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
         return
     await _ensure_user(message)
+
+    if await _handle_nutrition_text(message):
+        return
 
     parsed = finance.parse_transaction(message.text)
     if parsed is None:
@@ -540,13 +624,23 @@ async def on_flow_type(callback: CallbackQuery) -> None:
         return
     await get_db().ensure_user(user_id, callback.from_user.username)
     category_id = await finance.resolve_category(user_id, pending["comment"], tx_type)
+    day_offset = pending.get("day_offset", 0)
+    created_at = await _created_at_for_offset(user_id, day_offset)
     tx_id = await finance.add_transaction(
-        user_id, tx_type, pending["amount_cents"], category_id, pending["comment"]
+        user_id,
+        tx_type,
+        pending["amount_cents"],
+        category_id,
+        pending["comment"],
+        created_at=created_at,
     )
     await callback.answer("Записано")
     if callback.message:
+        text = await _build_tx_confirmation(user_id, tx_id)
+        if day_offset:
+            text += f"\nДата: {await _day_label(user_id, day_offset)}"
         await callback.message.edit_text(
-            await _build_tx_confirmation(user_id, tx_id),
+            text,
             reply_markup=keyboards.transaction_actions(tx_id),
         )
         await _maybe_alert_limits(user_id, callback.message)

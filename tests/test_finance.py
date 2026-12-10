@@ -65,6 +65,28 @@ def test_parse_type_explicit_flag() -> None:
     assert parse_transaction("зарплата 50000").type_explicit is True
 
 
+def test_parse_multiplier_k_and_ths() -> None:
+    assert parse_transaction("5к такси").amount_cents == 500000
+    assert parse_transaction("1.5к кофе").amount_cents == 150000
+    assert parse_transaction("2 тыс продукты").amount_cents == 200000
+
+
+def test_parse_strips_currency_words() -> None:
+    result = parse_transaction("567 руб продукты")
+    assert result is not None
+    assert result.amount_cents == 56700
+    assert result.comment == "продукты"
+
+
+def test_parse_relative_date() -> None:
+    result = parse_transaction("вчера 500 такси")
+    assert result is not None
+    assert result.amount_cents == 50000
+    assert result.day_offset == -1
+    assert result.comment == "такси"
+    assert parse_transaction("500 такси позавчера").day_offset == -2
+
+
 def test_format_money() -> None:
     assert format_money(150050).endswith("₽")
     assert "1 500" in format_money(150000)

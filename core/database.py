@@ -14,7 +14,7 @@ from core.logging import get_logger
 
 logger = get_logger(__name__)
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 
 
 def utcnow_iso() -> str:
@@ -117,22 +117,6 @@ CREATE TABLE IF NOT EXISTS quick_templates (
     icon        TEXT NOT NULL DEFAULT '',
     sort        INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (user_id) REFERENCES users(user_id)
-);
-
-CREATE TABLE IF NOT EXISTS routines (
-    id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    title   TEXT NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users(user_id)
-);
-
-CREATE TABLE IF NOT EXISTS routine_items (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    routine_id INTEGER NOT NULL,
-    habit_id   INTEGER NOT NULL,
-    sort       INTEGER NOT NULL DEFAULT 0,
-    FOREIGN KEY (routine_id) REFERENCES routines(id),
-    FOREIGN KEY (habit_id) REFERENCES habits(id)
 );
 
 CREATE TABLE IF NOT EXISTS notification_log (
@@ -294,6 +278,12 @@ DEFAULT_FOOD_PRODUCTS: list[tuple[str, float, float, float, float]] = [
 ]
 
 
+async def _migrate_drop_routines(db: "Database") -> None:
+    """v2: концепт рутин удалён — убираем таблицы routines/routine_items."""
+    await db.execute("DROP TABLE IF EXISTS routine_items")
+    await db.execute("DROP TABLE IF EXISTS routines")
+
+
 class Database:
     """Обёртка над aiosqlite с единым соединением, WAL и busy_timeout."""
 
@@ -378,7 +368,7 @@ class Database:
             return
         # Миграции применяются по возрастанию. Для v1 схема уже создана SCHEMA_SQL.
         migrations = {
-            # 1: lambda db: ...,
+            2: _migrate_drop_routines,
         }
         for target in range(version + 1, CURRENT_SCHEMA_VERSION + 1):
             migration = migrations.get(target)

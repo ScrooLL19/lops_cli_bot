@@ -95,22 +95,6 @@ CREATE TABLE IF NOT EXISTS quick_templates (
     FOREIGN KEY (user_id) REFERENCES users(user_id)
 );
 
-CREATE TABLE IF NOT EXISTS routines (
-    id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    title   TEXT NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users(user_id)
-);
-
-CREATE TABLE IF NOT EXISTS routine_items (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    routine_id INTEGER NOT NULL,
-    habit_id   INTEGER NOT NULL,
-    sort       INTEGER NOT NULL DEFAULT 0,
-    FOREIGN KEY (routine_id) REFERENCES routines(id),
-    FOREIGN KEY (habit_id) REFERENCES habits(id)
-);
-
 CREATE TABLE IF NOT EXISTS notification_log (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id    INTEGER NOT NULL,

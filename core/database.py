@@ -14,7 +14,7 @@ from core.logging import get_logger
 
 logger = get_logger(__name__)
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 
 def utcnow_iso() -> str:
@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS habits (
     schedule_type  TEXT NOT NULL DEFAULT 'daily',
     schedule_value TEXT NOT NULL DEFAULT '[]',
     remind_times   TEXT NOT NULL DEFAULT '[]',
+    part_of_day    TEXT NOT NULL DEFAULT 'anytime',
     is_archived    INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (user_id) REFERENCES users(user_id)
 );
@@ -284,6 +285,16 @@ async def _migrate_drop_routines(db: "Database") -> None:
     await db.execute("DROP TABLE IF EXISTS routines")
 
 
+async def _migrate_add_part_of_day(db: "Database") -> None:
+    """v3: привычки получают тег времени суток (morning/evening/anytime). Идемпотентно."""
+    cols = await db.fetchall("PRAGMA table_info(habits)")
+    if any(col["name"] == "part_of_day" for col in cols):
+        return
+    await db.execute(
+        "ALTER TABLE habits ADD COLUMN part_of_day TEXT NOT NULL DEFAULT 'anytime'"
+    )
+
+
 class Database:
     """Обёртка над aiosqlite с единым соединением, WAL и busy_timeout."""
 
@@ -369,6 +380,7 @@ class Database:
         # Миграции применяются по возрастанию. Для v1 схема уже создана SCHEMA_SQL.
         migrations = {
             2: _migrate_drop_routines,
+            3: _migrate_add_part_of_day,
         }
         for target in range(version + 1, CURRENT_SCHEMA_VERSION + 1):
             migration = migrations.get(target)

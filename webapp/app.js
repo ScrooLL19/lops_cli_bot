@@ -810,6 +810,8 @@ function habitSubtitle(h) {
   else if (h.habit_type === "avoid") parts.push("негативная");
   else parts.push("да / нет");
   if (h.schedule_type === "weekly_target") parts.push(`${h.schedule_value}×/нед`);
+  if (h.part_of_day === "morning") parts.push("🌅 утро");
+  else if (h.part_of_day === "evening") parts.push("🌙 вечер");
   if (h.streak) parts.push(h.habit_type === "avoid" ? `🛡 ${h.streak}` : `🔥${h.streak}`);
   return parts.join(" · ");
 }
@@ -1034,6 +1036,13 @@ async function openHabitSheet(habit = null) {
           <input id="hb-unit" type="text" value="${esc(h.unit || "")}" placeholder="напр. раз, мл, стр">
         </label>
       </div>
+      <label>Когда отмечать
+        <select id="hb-part">
+          <option value="anytime">В любое время</option>
+          <option value="morning">Утро (в утреннем брифинге)</option>
+          <option value="evening">Вечер (в вечернем чек-ине)</option>
+        </select>
+      </label>
       <label>Расписание
         <select id="hb-schedule">
           <option value="daily">По дням недели</option>
@@ -1082,6 +1091,7 @@ async function openHabitSheet(habit = null) {
   typeSel.value = h.habit_type || "boolean";
   const schedSel = $("#hb-schedule");
   schedSel.value = h.schedule_type || "daily";
+  $("#hb-part").value = h.part_of_day || "anytime";
   const syncType = () => {
     $("#hb-counter").classList.toggle("hidden", typeSel.value !== "counter");
     $("#hb-remind-goal").classList.toggle("hidden", typeSel.value !== "counter");
@@ -1175,6 +1185,7 @@ async function openHabitSheet(habit = null) {
     payload.schedule_value = schedSel.value === "daily"
       ? (selectedWd.length ? selectedWd : [0, 1, 2, 3, 4, 5, 6])
       : (parseInt($("#hb-weekly-val").value, 10) || 1);
+    payload.part_of_day = $("#hb-part").value;
     const pendingRemind = ($("#hb-remind-input")?.value || "").trim();
     if (/^\d{1,2}:\d{2}$/.test(pendingRemind)) {
       const norm = pendingRemind.padStart(5, "0");
@@ -1847,20 +1858,6 @@ function setupHandlers() {
       }),
     });
     haptic("medium"); toast("Настройки сохранены");
-  });
-
-  $("#check-update-btn").addEventListener("click", async () => {
-    try {
-      const info = await api("/api/system/update/check", { method: "POST" });
-      if (!info.has_update) { toast("Обновлений нет"); return; }
-      $("#update-info").innerHTML = `Доступна версия <b>${esc(info.latest)}</b>. ` +
-        `<button id="apply-update" class="primary">Обновить и перезапустить</button>`;
-      $("#apply-update").addEventListener("click", async () => {
-        await api("/api/system/update/apply", { method: "POST" });
-        toast("Обновление запущено, перезагрузка…");
-        setTimeout(() => location.reload(), 8000);
-      });
-    } catch (e) { toast(e.message, true); }
   });
 
   $$("#sheet [data-close]").forEach((el) => el.addEventListener("click", () => $("#sheet").classList.add("hidden")));

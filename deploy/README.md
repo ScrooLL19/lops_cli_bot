@@ -52,7 +52,7 @@ nano .env
 ```
 
 Заполните: `BOT_TOKEN`, `ALLOWED_USERS`, `ADMIN_USER_ID`, `WEBAPP_URL`, `TIMEZONE`.
-`APP_DIR=/opt/lops_cli_bot`, `WEB_PORT=8080`, `SELF_UPDATE_ENABLED=true`.
+`APP_DIR=/opt/lops_cli_bot`, `WEB_PORT=8080`.
 
 ## 3. systemd-сервис
 
@@ -138,11 +138,10 @@ CLOUDFLARE_TUNNEL_TOKEN=<токен из панели Zero Trust>
 > Этот режим проверено работает в Telegram на Android (в отличие от Tailscale
 > Funnel, см. §7). Если раньше использовался Funnel — снимите его: `tailscale funnel reset`.
 
-## 5. Обновление по кнопке
+## 5. Обновление
 
-- В `.env`: `SELF_UPDATE_ENABLED=true`, `GIT_REPO_URL=https://github.com/ScrooLL19/lops_cli_bot`, `GIT_BRANCH=main`, `APP_DIR=/opt/lops_cli_bot`.
-- В Mini App → «Настройки» → «Проверить обновление» → «Обновить и перезапустить».
-- Вручную: `bash /opt/lops_cli_bot/deploy/update.sh`.
+- Вручную: `bash /opt/lops_cli_bot/deploy/update.sh` (бэкап БД → `git pull` → зависимости → рестарт).
+- В `.env` нужны `GIT_BRANCH=main` и `APP_DIR=/opt/lops_cli_bot`.
 
 ## 6. Бэкапы БД
 

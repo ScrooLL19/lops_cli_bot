@@ -1,9 +1,0 @@
-[Unit]
-Description=LOPS self-update (по таймеру)
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-WorkingDirectory=/opt/lops_cli_bot
-ExecStart=/opt/lops_cli_bot/deploy/autoupdate.sh

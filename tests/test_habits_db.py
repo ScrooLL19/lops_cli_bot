@@ -114,3 +114,24 @@ async def test_log_done_completes_counter_to_target(db) -> None:
     log = await habits.log_habit(1, habit_id, "2024-01-01", habits.STATUS_DONE)
     assert int(log["value"]) == 4
     assert log["status"] == habits.STATUS_DONE
+
+
+async def test_create_habit_stores_part_of_day(db) -> None:
+    await database.get_db().ensure_user(1, "tester", timezone_name="UTC")
+    habit_id = await habits.create_habit(1, "Сон 7+", habit_type="boolean", part_of_day="morning")
+    habit = await habits.get_habit(1, habit_id)
+    assert habit["part_of_day"] == "morning"
+
+
+async def test_create_habit_defaults_anytime(db) -> None:
+    await database.get_db().ensure_user(1, "tester", timezone_name="UTC")
+    habit_id = await habits.create_habit(1, "Чтение")
+    habit = await habits.get_habit(1, habit_id)
+    assert habit["part_of_day"] == "anytime"
+
+
+async def test_create_habit_normalizes_unknown_part_of_day(db) -> None:
+    await database.get_db().ensure_user(1, "tester", timezone_name="UTC")
+    habit_id = await habits.create_habit(1, "Тест", part_of_day="bogus")
+    habit = await habits.get_habit(1, habit_id)
+    assert habit["part_of_day"] == "anytime"

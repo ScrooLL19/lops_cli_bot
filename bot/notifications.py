@@ -34,10 +34,17 @@ async def _today_spending(user_id: int, tz_name: str) -> int:
     return int(row["total"] or 0) if row else 0
 
 
-async def format_morning_briefing(user_id: int) -> str:
-    """Утренний брифинг: план привычек + дневной лимит + ближайшие списания."""
+async def format_morning_briefing(
+    user_id: int,
+) -> tuple[str, InlineKeyboardMarkup | None]:
+    """Утренний брифинг: план привычек + дневной лимит + ближайшие списания.
+
+    Возвращает ``(текст, клавиатура)``; клавиатура — интерактивные кнопки для
+    утренних привычек (``morning`` и ``anytime``), чтобы отметить их сразу.
+    """
     user = await _user_row(user_id)
     tz_name = user["timezone"] if user else "Asia/Krasnoyarsk"
+    today = local_now(tz_name).date().isoformat()
 
     checklist = await habits.today_checklist(user_id)
     budget = await finance.daily_budget(user_id)
@@ -79,7 +86,20 @@ async def format_morning_briefing(user_id: int) -> str:
             when = "сегодня" if item["days_left"] == 0 else f"через {item['days_left']} дн."
             lines.append(f"• {item['title']} — {finance.format_money(int(item['amount']))} ({when})")
 
-    return "\n".join(lines).strip()
+    morning_pending = [
+        item
+        for item in checklist
+        if habits.matches_part_of_day(item, habits.MORNING)
+        and not habits.is_completed(item, item.get("log"))
+        and not (item.get("log") and item["log"]["status"] == habits.STATUS_SKIPPED)
+    ]
+    if morning_pending:
+        lines.append("")
+        lines.append("🌅 <b>Отметьте утренние привычки:</b>")
+
+    return "\n".join(lines).strip(), keyboards.checkin_keyboard(
+        morning_pending, today, "mor"
+    )
 
 
 async def format_evening_checkin(
@@ -131,7 +151,7 @@ async def format_evening_checkin(
     lines.append("")
     lines.append(f"💸 Потрачено за сегодня: <b>{finance.format_money(spent)}</b>")
 
-    return "\n".join(lines), keyboards.evening_checkin_keyboard(pending, today)
+    return "\n".join(lines), keyboards.checkin_keyboard(pending, today, "chk")
 
 
 def format_limit_alert(alert: dict, threshold: int) -> str:

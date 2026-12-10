@@ -47,6 +47,7 @@ async def create_habit(payload: HabitIn, user: TelegramUser = Depends(get_curren
         payload.schedule_type,
         payload.schedule_value,
         payload.remind_times,
+        payload.part_of_day,
     )
     return {"id": habit_id}
 

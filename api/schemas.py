@@ -74,6 +74,7 @@ class HabitIn(BaseModel):
     schedule_type: Literal["daily", "weekly_target"] = "daily"
     schedule_value: list[int] | int = Field(default_factory=lambda: list(range(7)))
     remind_times: list[str] = Field(default_factory=list)
+    part_of_day: Literal["morning", "evening", "anytime"] = "anytime"
 
 
 class HabitUpdate(BaseModel):
@@ -87,6 +88,7 @@ class HabitUpdate(BaseModel):
     schedule_type: Literal["daily", "weekly_target"] | None = None
     schedule_value: list[int] | int | None = None
     remind_times: list[str] | None = None
+    part_of_day: Literal["morning", "evening", "anytime"] | None = None
     is_archived: int | None = None
 
 

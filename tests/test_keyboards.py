@@ -90,12 +90,12 @@ def test_category_picker_keyboard() -> None:
     assert "tx:menu:5" in cb
 
 
-def test_evening_checkin_keyboard_builds_chk_callbacks() -> None:
+def test_checkin_keyboard_builds_chk_callbacks() -> None:
     pending = [
         {"id": 1, "icon": "💧", "title": "Пить воду", "habit_type": "counter"},
         {"id": 2, "icon": "🧘", "title": "Медитация", "habit_type": "boolean"},
     ]
-    kb = keyboards.evening_checkin_keyboard(pending, "2026-12-10")
+    kb = keyboards.checkin_keyboard(pending, "2026-12-10", "chk")
     assert kb is not None
     cb = _callbacks(kb)
     # Каждая привычка адресна (свой id в callback).
@@ -110,5 +110,15 @@ def test_evening_checkin_keyboard_builds_chk_callbacks() -> None:
     assert "✅ 💧 Пить воду" in labels
 
 
-def test_evening_checkin_keyboard_empty_is_none() -> None:
-    assert keyboards.evening_checkin_keyboard([], "2026-12-10") is None
+def test_checkin_keyboard_morning_prefix() -> None:
+    items = [{"id": 7, "icon": "😴", "title": "Сон 7+", "habit_type": "boolean"}]
+    kb = keyboards.checkin_keyboard(items, "2026-12-10", "mor")
+    assert kb is not None
+    cb = _callbacks(kb)
+    assert "mor:done:7:2026-12-10" in cb
+    assert "mor:skip:7:2026-12-10" in cb
+
+
+def test_checkin_keyboard_empty_is_none() -> None:
+    assert keyboards.checkin_keyboard([], "2026-12-10", "chk") is None
+    assert keyboards.checkin_keyboard([], "2026-12-10", "mor") is None

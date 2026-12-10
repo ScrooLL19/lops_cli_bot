@@ -95,7 +95,7 @@ async def format_morning_briefing(
     ]
     if morning_pending:
         lines.append("")
-        lines.append("🌅 <b>Отметьте утренние привычки:</b>")
+        lines.append("🌅 <b>Утренние привычки:</b>")
 
     return "\n".join(lines).strip(), keyboards.checkin_keyboard(
         morning_pending, today, "mor"

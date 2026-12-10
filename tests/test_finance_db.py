@@ -71,3 +71,13 @@ async def test_upcoming_debts_filters_and_sorts(db) -> None:
     assert names == ["Вика", "Аня"]  # просроченный — первым
     assert result[0]["days_left"] < 0
     assert result[1]["days_left"] == 3
+
+
+async def test_today_text_returns_string(db) -> None:
+    """Регрессия: format_morning_briefing вернул (текст, клавиатура), /today падал."""
+    from bot.handlers import _today_text
+
+    await database.get_db().ensure_user(1, "tester", timezone_name="UTC")
+    text = await _today_text(1)
+    assert isinstance(text, str)
+    assert text

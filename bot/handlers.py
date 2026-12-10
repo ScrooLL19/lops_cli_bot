@@ -90,7 +90,8 @@ async def _templates_kb(user_id: int) -> InlineKeyboardMarkup | None:
 
 
 async def _today_text(user_id: int) -> str:
-    return await notifications.format_morning_briefing(user_id)
+    text, _ = await notifications.format_morning_briefing(user_id)
+    return text
 
 
 async def _balance_text(user_id: int) -> str:

@@ -65,3 +65,26 @@ def test_templates_keyboard_builds_tpl_callbacks() -> None:
 
 def test_templates_keyboard_none_when_empty() -> None:
     assert keyboards.templates_keyboard([]) is None
+
+
+def test_transaction_actions_has_edit_buttons() -> None:
+    cb = _callbacks(keyboards.transaction_actions(7))
+    assert "tx:cancel:7" in cb
+    assert "tx:type:7" in cb
+    assert "tx:cat:7" in cb
+    assert "tx:amt:7" in cb
+
+
+def test_type_choice_keyboard() -> None:
+    cb = _callbacks(keyboards.type_choice_keyboard())
+    assert "flow:type:expense" in cb
+    assert "flow:type:income" in cb
+    assert "flow:cancel" in cb
+
+
+def test_category_picker_keyboard() -> None:
+    cats = [{"id": 1, "name": "Еда", "icon": "🍔"}, {"id": 2, "name": "Транспорт", "icon": "🚕"}]
+    cb = _callbacks(keyboards.category_picker_keyboard(5, cats))
+    assert "tx:set:5:1" in cb
+    assert "tx:set:5:2" in cb
+    assert "tx:menu:5" in cb

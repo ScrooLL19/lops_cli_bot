@@ -7,6 +7,8 @@ import json
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKeyboardRemove
 
 from core import access
@@ -17,6 +19,15 @@ from bot import keyboards, notifications
 
 logger = get_logger(__name__)
 router = Router()
+
+# Незавершённые операции, ждущие уточнения типа (ключ — user_id).
+_pending: dict[int, dict] = {}
+
+
+class TxEdit(StatesGroup):
+    """FSM-состояния правки операций из чата."""
+
+    waiting_amount = State()
 
 HELP_TEXT = (
     "👋 <b>LOPS — пульт управления рутиной</b>\n\n"
@@ -269,6 +280,75 @@ def _format_debts(debts: list[dict]) -> str:
     return "\n".join(lines)
 
 
+async def _build_tx_confirmation(user_id: int, tx_id: int) -> str:
+    """Текст подтверждения операции (актуальное состояние из БД)."""
+    tx = await finance.get_transaction(user_id, tx_id)
+    if tx is None:
+        return "Запись не найдена."
+    category = (
+        await finance.get_category(user_id, tx["category_id"]) if tx["category_id"] else None
+    )
+    sign = "➕ Доход" if tx["type"] == finance.INCOME else "➖ Расход"
+    category_label = f"{category['icon']} {category['name']}" if category else "—"
+    text = (
+        f"{sign}: <b>{finance.format_money(int(tx['amount']))}</b>\n"
+        f"Категория: {category_label}"
+    )
+    if tx["comment"]:
+        text += f"\nКомментарий: {html.escape(tx['comment'])}"
+    return text
+
+
+async def _handle_new_transaction(message: Message, parsed: finance.ParsedTransaction) -> None:
+    """Сохранить операцию или уточнить тип, если он неоднозначен."""
+    user_id = message.from_user.id
+    if not parsed.type_explicit:
+        _pending[user_id] = {"amount_cents": parsed.amount_cents, "comment": parsed.comment}
+        detail = f"\nКомментарий: {html.escape(parsed.comment)}" if parsed.comment else ""
+        await message.answer(
+            "🤔 Это трата или поступление?\n"
+            f"Сумма: <b>{finance.format_money(parsed.amount_cents)}</b>{detail}",
+            reply_markup=keyboards.type_choice_keyboard(),
+        )
+        return
+
+    category_id = await finance.resolve_category(user_id, parsed.comment, parsed.type)
+    tx_id = await finance.add_transaction(
+        user_id, parsed.type, parsed.amount_cents, category_id, parsed.comment
+    )
+    await message.answer(
+        await _build_tx_confirmation(user_id, tx_id),
+        reply_markup=keyboards.transaction_actions(tx_id),
+    )
+    await _maybe_alert_limits(user_id, message)
+
+
+@router.message(TxEdit.waiting_amount, F.text, ~F.text.startswith("/"))
+async def on_tx_amount_input(message: Message, state: FSMContext) -> None:
+    """Ввод новой суммы для операции (правка из чата)."""
+    if not _is_allowed(message.from_user.id, message.from_user.username):
+        return
+    data = await state.get_data()
+    tx_id = data.get("tx_id")
+    parsed = finance.parse_transaction(message.text)
+    if parsed is None:
+        await message.answer("🤔 Не понял сумму. Введите число, например <code>350.50</code>.")
+        return
+    # Если пришла полноценная операция с комментарием — трактуем как новую запись.
+    if parsed.comment.strip():
+        await state.clear()
+        await _handle_new_transaction(message, parsed)
+        return
+    await state.clear()
+    if not tx_id:
+        return
+    await finance.update_transaction(message.from_user.id, tx_id, amount=parsed.amount_cents)
+    await message.answer(
+        await _build_tx_confirmation(message.from_user.id, tx_id),
+        reply_markup=keyboards.transaction_actions(tx_id),
+    )
+
+
 @router.message(F.text & ~F.text.startswith("/"))
 async def handle_text(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
@@ -287,23 +367,7 @@ async def handle_text(message: Message) -> None:
             )
         return
 
-    category_id = await finance.resolve_category(message.from_user.id, parsed.comment, parsed.type)
-    tx_id = await finance.add_transaction(
-        message.from_user.id, parsed.type, parsed.amount_cents, category_id, parsed.comment
-    )
-    category = await finance.get_category(message.from_user.id, category_id) if category_id else None
-
-    sign = "➕ Доход" if parsed.type == finance.INCOME else "➖ Расход"
-    category_label = f"{category['icon']} {category['name']}" if category else "—"
-    text = (
-        f"{sign}: <b>{finance.format_money(parsed.amount_cents)}</b>\n"
-        f"Категория: {category_label}"
-    )
-    if parsed.comment:
-        text += f"\nКомментарий: {parsed.comment}"
-
-    await message.answer(text, reply_markup=keyboards.transaction_actions(tx_id))
-    await _maybe_alert_limits(message.from_user.id, message)
+    await _handle_new_transaction(message, parsed)
 
 
 async def _handle_receipt(message: Message, receipt: media_stub.ReceiptResult) -> None:
@@ -455,6 +519,140 @@ async def on_tx_cancel(callback: CallbackQuery) -> None:
     await callback.answer("Запись отменена" if ok else "Не найдено")
     if ok and callback.message:
         await callback.message.edit_reply_markup(reply_markup=None)
+
+
+@router.callback_query(F.data.startswith("flow:type:"))
+async def on_flow_type(callback: CallbackQuery) -> None:
+    """Выбор типа для неоднозначной операции: сохраняем её."""
+    if not _is_allowed(callback.from_user.id, callback.from_user.username):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    user_id = callback.from_user.id
+    tx_type = callback.data.split(":")[2]
+    if tx_type not in (finance.EXPENSE, finance.INCOME):
+        await callback.answer("Не понял тип")
+        return
+    pending = _pending.pop(user_id, None)
+    if pending is None:
+        await callback.answer("Устарело — введите операцию заново")
+        if callback.message:
+            await callback.message.edit_reply_markup(reply_markup=None)
+        return
+    await get_db().ensure_user(user_id, callback.from_user.username)
+    category_id = await finance.resolve_category(user_id, pending["comment"], tx_type)
+    tx_id = await finance.add_transaction(
+        user_id, tx_type, pending["amount_cents"], category_id, pending["comment"]
+    )
+    await callback.answer("Записано")
+    if callback.message:
+        await callback.message.edit_text(
+            await _build_tx_confirmation(user_id, tx_id),
+            reply_markup=keyboards.transaction_actions(tx_id),
+        )
+        await _maybe_alert_limits(user_id, callback.message)
+
+
+@router.callback_query(F.data == "flow:cancel")
+async def on_flow_cancel(callback: CallbackQuery) -> None:
+    _pending.pop(callback.from_user.id, None)
+    await callback.answer("Отменено")
+    if callback.message:
+        await callback.message.edit_reply_markup(reply_markup=None)
+
+
+@router.callback_query(F.data.startswith("tx:type:"))
+async def on_tx_type(callback: CallbackQuery) -> None:
+    """Переключить тип операции (доход/расход) с переоценкой категории."""
+    if not _is_allowed(callback.from_user.id, callback.from_user.username):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    user_id = callback.from_user.id
+    tx_id = int(callback.data.split(":")[2])
+    tx = await finance.get_transaction(user_id, tx_id)
+    if tx is None:
+        await callback.answer("Не найдено")
+        return
+    new_type = finance.INCOME if tx["type"] == finance.EXPENSE else finance.EXPENSE
+    category_id = await finance.resolve_category(user_id, tx["comment"] or "", new_type)
+    await finance.update_transaction(user_id, tx_id, type=new_type, category_id=category_id)
+    await callback.answer("Тип изменён")
+    if callback.message:
+        await callback.message.edit_text(
+            await _build_tx_confirmation(user_id, tx_id),
+            reply_markup=keyboards.transaction_actions(tx_id),
+        )
+        await _maybe_alert_limits(user_id, callback.message)
+
+
+@router.callback_query(F.data.startswith("tx:cat:"))
+async def on_tx_category(callback: CallbackQuery) -> None:
+    """Показать выбор категории для операции."""
+    if not _is_allowed(callback.from_user.id, callback.from_user.username):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    user_id = callback.from_user.id
+    tx_id = int(callback.data.split(":")[2])
+    tx = await finance.get_transaction(user_id, tx_id)
+    if tx is None:
+        await callback.answer("Не найдено")
+        return
+    categories = await finance.get_categories(user_id, type=tx["type"])
+    await callback.answer()
+    if callback.message:
+        await callback.message.edit_reply_markup(
+            reply_markup=keyboards.category_picker_keyboard(tx_id, categories)
+        )
+
+
+@router.callback_query(F.data.startswith("tx:set:"))
+async def on_tx_set_category(callback: CallbackQuery) -> None:
+    """Установить выбранную категорию операции."""
+    if not _is_allowed(callback.from_user.id, callback.from_user.username):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    user_id = callback.from_user.id
+    _, _, tx_id_s, cat_id_s = callback.data.split(":")
+    tx_id, cat_id = int(tx_id_s), int(cat_id_s)
+    if await finance.get_transaction(user_id, tx_id) is None:
+        await callback.answer("Не найдено")
+        return
+    await finance.update_transaction(user_id, tx_id, category_id=cat_id)
+    await callback.answer("Категория обновлена")
+    if callback.message:
+        await callback.message.edit_text(
+            await _build_tx_confirmation(user_id, tx_id),
+            reply_markup=keyboards.transaction_actions(tx_id),
+        )
+
+
+@router.callback_query(F.data.startswith("tx:menu:"))
+async def on_tx_menu(callback: CallbackQuery) -> None:
+    """Вернуться к действиям операции."""
+    if not _is_allowed(callback.from_user.id, callback.from_user.username):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    tx_id = int(callback.data.split(":")[2])
+    await callback.answer()
+    if callback.message:
+        await callback.message.edit_reply_markup(
+            reply_markup=keyboards.transaction_actions(tx_id)
+        )
+
+
+@router.callback_query(F.data.startswith("tx:amt:"))
+async def on_tx_amount(callback: CallbackQuery, state: FSMContext) -> None:
+    """Запросить новую сумму операции (FSM)."""
+    if not _is_allowed(callback.from_user.id, callback.from_user.username):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    tx_id = int(callback.data.split(":")[2])
+    await state.set_state(TxEdit.waiting_amount)
+    await state.update_data(tx_id=tx_id)
+    await callback.answer()
+    if callback.message:
+        await callback.message.answer(
+            "✏️ Введите новую сумму, например <code>350.50</code>:"
+        )
 
 
 @router.callback_query(F.data.startswith("habit:done:"))

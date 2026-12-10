@@ -1,7 +1,7 @@
 """Доменный модуль привычек LOPS.
 
 Типы boolean/counter/avoid, гибкие расписания (daily/weekly_target), логи,
-серии (streaks), заморозка (freeze), минимальная версия, календарь, heatmap, рутины.
+серии (streaks), заморозка (freeze), минимальная версия, календарь, heatmap.
 """
 
 from __future__ import annotations
@@ -456,42 +456,3 @@ async def habits_due_now(user_id: int, local_dt: datetime | None = None) -> list
     return result
 
 
-# --------------------------- Рутины ---------------------------
-
-
-async def get_routines(user_id: int) -> list[dict]:
-    rows = await get_db().fetchall(
-        "SELECT * FROM routines WHERE user_id = ? ORDER BY id", (user_id,)
-    )
-    routines = []
-    for row in rows:
-        items = await get_db().fetchall(
-            "SELECT ri.habit_id, ri.sort, h.title, h.icon FROM routine_items ri "
-            "JOIN habits h ON h.id = ri.habit_id WHERE ri.routine_id = ? ORDER BY ri.sort",
-            (row["id"],),
-        )
-        routines.append({**dict(row), "items": [dict(i) for i in items]})
-    return routines
-
-
-async def create_routine(user_id: int, title: str, habit_ids: list[int]) -> int:
-    db = get_db()
-    routine_id = await db.execute_returning_id(
-        "INSERT INTO routines (user_id, title) VALUES (?, ?)", (user_id, title)
-    )
-    await db.executemany(
-        "INSERT INTO routine_items (routine_id, habit_id, sort) VALUES (?, ?, ?)",
-        [(routine_id, hid, idx) for idx, hid in enumerate(habit_ids)],
-    )
-    return routine_id
-
-
-async def delete_routine(user_id: int, routine_id: int) -> None:
-    db = get_db()
-    row = await db.fetchone(
-        "SELECT id FROM routines WHERE id = ? AND user_id = ?", (routine_id, user_id)
-    )
-    if not row:
-        return
-    await db.execute("DELETE FROM routine_items WHERE routine_id = ?", (routine_id,))
-    await db.execute("DELETE FROM routines WHERE id = ? AND user_id = ?", (routine_id, user_id))

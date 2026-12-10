@@ -1,7 +1,7 @@
 /* LOPS — фронтенд Mini App (Vanilla JS, SVG-графики, UX-фишки) */
 
 let tg = window.Telegram?.WebApp || null;
-const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null, calMonth: null, templates: [], routines: [], txLimit: 50 };
+const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null, calMonth: null, templates: [], txLimit: 50 };
 
 // telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и подключается
 // синхронно в index.html — это убирает зависимость от доступности telegram.org.
@@ -816,10 +816,9 @@ function habitSubtitle(h) {
 
 async function renderHabits() {
   const monthParam = state.calMonth ? `?month=${state.calMonth}` : "";
-  const [habits, calendar, routines] = await Promise.all([
+  const [habits, calendar] = await Promise.all([
     api("/api/habits"),
     api(`/api/habits/calendar${monthParam}`),
-    api("/api/routines"),
   ]);
   state.habits = habits;
   if (!habits.some((h) => h.id === state.selectedHabitId)) {
@@ -840,7 +839,6 @@ async function renderHabits() {
       ${h.habit_type === "counter" ? "" : `<button class="icon" data-log="${h.id}" title="Отметить">✔️</button>`}
     </div>`).join("") : '<div class="muted">Привычек пока нет</div>';
   renderCalendar(calendar, heat);
-  renderRoutines(routines);
 
   // Тап по строке — переключить привычку в календаре (без шторки).
   $$("#habits-list .habit-row").forEach((row) => row.addEventListener("click", (e) => {
@@ -992,74 +990,6 @@ function openHabitActionsSheet(h) {
     haptic("medium"); toast("Готово");
     renderHabits();
   }));
-}
-
-function renderRoutines(routines) {
-  state.routines = routines;
-  $("#routines").innerHTML = routines.length ? routines.map((r) => `
-    <div class="list-item">
-      <div class="grow"><div class="title">${esc(r.title)}</div>
-      <div class="sub">${(r.items || []).map((i) => esc(i.icon)).join(" ")} · ${(r.items || []).length} привычек</div></div>
-      <button class="icon" data-run="${r.id}" title="Отметить всё">✅</button>
-    </div>`).join("") : '<div class="muted">Рутин пока нет. Рутина — это набор привычек, отмечаемых вместе.</div>';
-  $$("#routines [data-run]").forEach((b) => b.addEventListener("click", async () => {
-    const r = state.routines.find((x) => x.id === Number(b.dataset.run));
-    if (!r) return;
-    for (const item of r.items || []) {
-      await api(`/api/habits/${item.habit_id}/log`, { method: "POST", body: JSON.stringify({ status: "done" }) });
-    }
-    haptic("medium"); toast("Рутина отмечена"); renderHabits();
-  }));
-}
-
-async function openRoutinesManageSheet() {
-  const [routines, habits] = await Promise.all([api("/api/routines"), api("/api/habits")]);
-  state.habits = habits;
-  $("#sheet-title").textContent = "Рутины";
-  $("#sheet-content").innerHTML = `
-    <div class="col">
-      ${routines.length ? routines.map((r) => `
-        <div class="list-item">
-          <div class="grow"><div class="title">${esc(r.title)}</div>
-          <div class="sub">${(r.items || []).map((i) => esc(i.icon)).join(" ")}</div></div>
-          <button class="icon danger" data-rundel="${r.id}" aria-label="Удалить">🗑</button>
-        </div>`).join("") : '<div class="muted">Рутин нет</div>'}
-      <button id="routine-add" class="primary">➕ Создать рутину</button>
-    </div>`;
-  $("#sheet").classList.remove("hidden");
-  $("#routine-add").addEventListener("click", openRoutineSheet);
-  $$("#sheet-content [data-rundel]").forEach((b) => b.addEventListener("click", () => {
-    confirmDialog("Удалить рутину?", async () => {
-      await api(`/api/routines/${b.dataset.rundel}`, { method: "DELETE" });
-      haptic("medium"); toast("Удалено"); openRoutinesManageSheet();
-    });
-  }));
-}
-
-function openRoutineSheet() {
-  const habits = state.habits;
-  $("#sheet-title").textContent = "Новая рутина";
-  $("#sheet-content").innerHTML = `
-    <form id="routine-form" class="col">
-      <label>Название
-        <input id="routine-title" type="text" placeholder="Напр. Утренняя рутина" required>
-      </label>
-      <div class="field-label">Привычки</div>
-      <div class="col">
-        ${habits.map((h) => `<label class="check-row"><input type="checkbox" value="${h.id}"> ${esc(h.icon)} ${esc(h.title)}</label>`).join("") || '<div class="muted">Сначала добавьте привычки</div>'}
-      </div>
-      <button type="submit" class="primary">Создать</button>
-    </form>`;
-  $("#sheet").classList.remove("hidden");
-  $("#routine-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const ids = Array.from($$("#routine-form input[type=checkbox]:checked")).map((c) => Number(c.value));
-    if (!ids.length) { toast("Выберите хотя бы одну привычку", true); return; }
-    await api("/api/routines", { method: "POST", body: JSON.stringify({ title: $("#routine-title").value, habit_ids: ids }) });
-    $("#sheet").classList.add("hidden");
-    haptic("medium"); toast("Рутина создана");
-    renderHabits();
-  });
 }
 
 async function openHabitSheet(habit = null) {
@@ -1874,7 +1804,6 @@ function setupHandlers() {
   $("#manage-recurring-btn").addEventListener("click", openRecurringManageSheet);
   $("#manage-categories-btn").addEventListener("click", openCategoriesSheet);
   $("#manage-templates-btn").addEventListener("click", openTemplatesManageSheet);
-  $("#manage-routines-btn").addEventListener("click", openRoutinesManageSheet);
   $("#nutrition-add-btn").addEventListener("click", openNutritionAddSheet);
   $("#nutrition-targets-btn").addEventListener("click", openNutritionTargetsSheet);
   $("#water-add-250").addEventListener("click", () => addWater(250));

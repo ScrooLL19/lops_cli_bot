@@ -102,11 +102,6 @@ class HabitStepIn(BaseModel):
     log_date: str | None = None
 
 
-class RoutineIn(BaseModel):
-    title: str
-    habit_ids: list[int] = Field(default_factory=list)
-
-
 # --------------------------- Настройки ---------------------------
 
 

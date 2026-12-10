@@ -1,11 +1,11 @@
-"""REST-роутеры привычек и рутин."""
+"""REST-роутеры привычек."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.deps import get_current_user
-from api.schemas import HabitIn, HabitLogIn, HabitStepIn, HabitUpdate, RoutineIn
+from api.schemas import HabitIn, HabitLogIn, HabitStepIn, HabitUpdate
 from core.database import get_db
 from core.security import TelegramUser
 from modules import habits
@@ -99,29 +99,3 @@ async def calendar(
 ) -> dict:
     await _ensure(user)
     return await habits.month_calendar(user.id, month)
-
-
-# --------------------------- Рутины ---------------------------
-
-
-@router.get("/routines")
-async def list_routines(user: TelegramUser = Depends(get_current_user)) -> list[dict]:
-    await _ensure(user)
-    return await habits.get_routines(user.id)
-
-
-@router.post("/routines")
-async def create_routine(
-    payload: RoutineIn, user: TelegramUser = Depends(get_current_user)
-) -> dict:
-    await _ensure(user)
-    routine_id = await habits.create_routine(user.id, payload.title, payload.habit_ids)
-    return {"id": routine_id}
-
-
-@router.delete("/routines/{routine_id}")
-async def delete_routine(
-    routine_id: int, user: TelegramUser = Depends(get_current_user)
-) -> dict:
-    await habits.delete_routine(user.id, routine_id)
-    return {"ok": True}

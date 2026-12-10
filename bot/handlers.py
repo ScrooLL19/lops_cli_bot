@@ -21,8 +21,8 @@ router = Router()
 HELP_TEXT = (
     "👋 <b>LOPS — пульт управления рутиной</b>\n\n"
     "Пишите мне операции одной строкой:\n"
-    "• <code>350 кофе</code> — расход\n"
-    "• <code>+50000 аванс</code> — доход\n"
+    "• <code>350 кофе</code> или <code>кофе 350</code> — расход\n"
+    "• <code>+50000 аванс</code> или <code>зарплата 50000</code> — доход\n"
     "• <code>1500.50 такси</code> — с копейками\n\n"
     "📷 Пришлите фото чека или еды — распознаю и запишу автоматически.\n\n"
     "Команды:\n"
@@ -277,7 +277,15 @@ async def handle_text(message: Message) -> None:
 
     parsed = finance.parse_transaction(message.text)
     if parsed is None:
-        return  # не похоже на операцию — не спамим
+        # Не похоже на операцию: подсказываем формат только если есть цифры
+        # (иначе это обычная реплика/приветствие — не спамим).
+        if any(ch.isdigit() for ch in (message.text or "")):
+            await message.answer(
+                "🤔 Не понял сумму.\n"
+                "Формат: <code>350 кофе</code> или <code>кофе 350</code>; "
+                "для дохода — <code>+50000 аванс</code> или <code>зарплата 50000</code>."
+            )
+        return
 
     category_id = await finance.resolve_category(message.from_user.id, parsed.comment, parsed.type)
     tx_id = await finance.add_transaction(

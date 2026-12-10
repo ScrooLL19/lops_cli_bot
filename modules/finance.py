@@ -10,7 +10,7 @@ from __future__ import annotations
 import io
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from openpyxl import Workbook
@@ -18,7 +18,7 @@ from openpyxl.styles import Font
 
 from core.database import get_db, utcnow_iso
 from core.logging import get_logger
-from core.timeutil import days_in_month, local_now, month_bounds_utc, parse_month
+from core.timeutil import days_in_month, get_tz, local_now, month_bounds_utc, parse_month
 
 logger = get_logger(__name__)
 
@@ -479,6 +479,36 @@ async def daily_budget(user_id: int, month: str | None = None) -> dict:
     }
 
 
+async def today_spending(user_id: int) -> dict:
+    """Факт операций за текущий локальный день: расход, доход и их количество."""
+    db = get_db()
+    row = await db.fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))
+    tz_name = row["timezone"] if row else "Asia/Krasnoyarsk"
+    now = local_now(tz_name)
+    tz = get_tz(tz_name)
+    start_local = datetime.combine(now.date(), time.min, tzinfo=tz)
+    end_local = start_local + timedelta(days=1)
+    start_utc = start_local.astimezone(timezone.utc).isoformat()
+    end_utc = end_local.astimezone(timezone.utc).isoformat()
+    rows = await db.fetchall(
+        """
+        SELECT type, COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt
+        FROM transactions
+        WHERE user_id = ? AND is_deleted = 0 AND created_at >= ? AND created_at < ?
+        GROUP BY type
+        """,
+        (user_id, start_utc, end_utc),
+    )
+    expense = income = count = 0
+    for r in rows:
+        if r["type"] == INCOME:
+            income = int(r["total"] or 0)
+        else:
+            expense = int(r["total"] or 0)
+        count += int(r["cnt"] or 0)
+    return {"expense": expense, "income": income, "count": count}
+
+
 async def forecast(user_id: int, month: str | None = None) -> dict:
     """Прогноз трат до конца месяца (burn rate)."""
     db = get_db()
@@ -716,6 +746,33 @@ async def get_debts(user_id: int, status: str | None = None) -> list[dict]:
     sql += " ORDER BY status, (due_date IS NULL), due_date, id"
     rows = await get_db().fetchall(sql, params)
     return [dict(row) for row in rows]
+
+
+async def upcoming_debts(user_id: int, days: int = 7) -> list[dict]:
+    """Открытые долги со сроком ≤ сегодня+days (включая просроченные).
+
+    Для каждого добавляется `days_left` (отрицательный — просрочен).
+    """
+    db = get_db()
+    row = await db.fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))
+    tz_name = row["timezone"] if row else "Asia/Krasnoyarsk"
+    today = local_now(tz_name).date()
+    limit_date = (today + timedelta(days=days)).isoformat()
+    rows = await db.fetchall(
+        "SELECT * FROM debts WHERE user_id = ? AND status = 'open' "
+        "AND due_date IS NOT NULL AND due_date <= ? ORDER BY due_date, id",
+        (user_id, limit_date),
+    )
+    result: list[dict] = []
+    for r in rows:
+        item = dict(r)
+        try:
+            due = date.fromisoformat(str(item["due_date"]))
+            item["days_left"] = (due - today).days
+        except (ValueError, TypeError):
+            item["days_left"] = None
+        result.append(item)
+    return result
 
 
 async def create_debt(

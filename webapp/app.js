@@ -417,16 +417,60 @@ async function loadTab(tab) {
 async function renderToday() {
   const data = await api("/api/today");
   const b = data.budget;
-  const cls = b.percent >= 100 ? "danger" : b.percent >= 80 ? "warn" : "success";
+  const st = data.spent_today || { expense: 0, income: 0, count: 0 };
+
+  // Карточка бюджета: разводим «сегодня» (факт против дневного лимита) и «месяц».
+  const dayLimit = b.per_day;
+  const daySpent = st.expense;
+  const dayLeft = Math.max(dayLimit - daySpent, 0);
+  const dayPct = dayLimit ? Math.min(Math.round((daySpent / dayLimit) * 100), 100) : 0;
+  const dayCls = dayPct >= 100 ? "danger" : dayPct >= 80 ? "warn" : "success";
+  const monthCls = b.percent >= 100 ? "danger" : b.percent >= 80 ? "warn" : "success";
   $("#today-budget").classList.remove("skeleton");
   $("#today-budget").innerHTML = `
-    <h2>Дневной лимит</h2>
-    <div class="big">${fmt(b.per_day)}</div>
-    <div class="muted">осталось ${fmt(b.remaining)} на ${b.days_left} дн.</div>
-    <div class="progress ${cls}"><span style="width:${Math.min(b.percent, 100)}%"></span></div>
-    <div class="muted">Потрачено ${fmt(b.spent)} из ${fmt(b.budget)} (${b.percent}%)</div>`;
+    <h2>Траты сегодня</h2>
+    <div class="big">${fmt(daySpent)}</div>
+    <div class="muted">дневной лимит ${fmt(dayLimit)} · остаток ${fmt(dayLeft)}</div>
+    <div class="progress ${dayCls}"><span style="width:${dayPct}%"></span></div>
+    <div class="muted" style="margin-top:8px">За месяц: ${fmt(b.spent)} из ${fmt(b.budget)} (${b.percent}%)</div>
+    <div class="progress ${monthCls}"><span style="width:${Math.min(b.percent, 100)}%"></span></div>`;
 
-  $("#today-habits").innerHTML = `<h2>Привычки на сегодня</h2>` + (data.habits.length ? data.habits.map((h) => {
+  // Карточка питания: КБЖУ за сегодня против нормы + вода (без быстрых действий).
+  const n = data.nutrition || {};
+  const t = n.totals || {};
+  const tg = n.targets || {};
+  const w = data.water || { total_ml: 0, target_ml: 0, percent: 0 };
+  const kcal = Math.round(Number(t.calories || 0));
+  const kcalTarget = Math.round(Number(tg.calories || 0));
+  const kcalPct = Math.min(Number((n.percent || {}).calories || 0), 100);
+  $("#today-nutrition").classList.remove("skeleton");
+  $("#today-nutrition").innerHTML = `
+    <h2>Питание сегодня</h2>
+    <div class="row" style="justify-content:space-between">
+      <span class="muted">Калории</span>
+      <span class="mono">${kcal}${kcalTarget ? " / " + kcalTarget : ""} ккал</span>
+    </div>
+    <div class="progress ${kcalPct >= 100 ? "danger" : ""}"><span style="width:${kcalPct}%"></span></div>
+    <div class="muted" style="margin-top:6px">Б ${fmtNum(t.protein, 1)} · Ж ${fmtNum(t.fat, 1)} · У ${fmtNum(t.carbs, 1)} г</div>
+    <div class="row" style="justify-content:space-between;margin-top:10px">
+      <span class="muted">💧 Вода</span>
+      <span class="mono">${w.total_ml}${w.target_ml ? " / " + w.target_ml : ""} мл</span>
+    </div>
+    <div class="progress"><span style="width:${Math.min(w.percent, 100)}%"></span></div>`;
+
+  const habits = data.habits || [];
+  const doneCount = habits.filter((h) => {
+    const log = h.log || {};
+    const isCounter = h.habit_type === "counter";
+    const value = Number(log.value || 0);
+    const target = Number(h.target_value || 1);
+    return isCounter ? value >= target : ["done", "frozen"].includes(log.status);
+  }).length;
+  const habitSummary = habits.length
+    ? `<div class="muted" style="margin-bottom:6px">Выполнено ${doneCount}/${habits.length}</div>
+       <div class="progress success" style="margin-bottom:10px"><span style="width:${Math.round((doneCount / habits.length) * 100)}%"></span></div>`
+    : "";
+  $("#today-habits").innerHTML = `<h2>Привычки на сегодня</h2>` + habitSummary + (habits.length ? habits.map((h) => {
     const log = h.log || {};
     const isCounter = h.habit_type === "counter";
     const isAvoid = h.habit_type === "avoid";
@@ -452,6 +496,28 @@ async function renderToday() {
       ${action}
     </div>`;
   }).join("") : '<div class="muted">Привычек на сегодня нет</div>');
+
+  // Долги со сроком: показываем карточку только при наличии ближайших/просроченных.
+  const debts = data.debts || [];
+  const debtsCard = $("#today-debts");
+  if (debts.length) {
+    debtsCard.classList.remove("hidden");
+    debtsCard.innerHTML = `<h2>Долги со сроком</h2>` + debts.map((d) => {
+      const dir = d.direction === "i_owe" ? "я должен" : "мне должны";
+      const dl = d.days_left;
+      let when = "";
+      if (dl === null || dl === undefined) when = "";
+      else if (dl < 0) when = `просрочено ${Math.abs(dl)} дн.`;
+      else if (dl === 0) when = "сегодня";
+      else when = `через ${dl} дн.`;
+      const overdue = dl !== null && dl !== undefined && dl < 0;
+      return `<div class="list-item"><div class="grow"><div class="title">${esc(d.counterparty)}</div>
+        <div class="sub">${dir}${when ? " · " + when : ""}</div></div>
+        <span class="${overdue ? "amount-expense" : ""}">${fmt(d.amount)}</span></div>`;
+    }).join("");
+  } else {
+    debtsCard.classList.add("hidden");
+  }
 
   $("#today-recurring").innerHTML = `<h2>Ближайшие платежи</h2>` + (data.recurring.length ? data.recurring.map((r) => `
     <div class="list-item"><div class="grow"><div class="title">${esc(r.title)}</div>

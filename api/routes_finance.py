@@ -19,7 +19,7 @@ from api.schemas import (
 from core import runtime
 from core.database import get_db
 from core.security import TelegramUser
-from modules import finance, habits
+from modules import finance, habits, nutrition
 
 router = APIRouter(prefix="/api", tags=["finance"])
 
@@ -34,10 +34,24 @@ async def _ensure(user: TelegramUser) -> None:
 @router.get("/today")
 async def today(user: TelegramUser = Depends(get_current_user)) -> dict:
     await _ensure(user)
+    nutrition_day = await nutrition.day_summary(user.id)
+    water = await nutrition.water_summary(user.id)
     return {
         "habits": await habits.today_checklist(user.id),
         "budget": await finance.daily_budget(user.id),
+        "spent_today": await finance.today_spending(user.id),
+        "nutrition": {
+            "totals": nutrition_day["totals"],
+            "targets": nutrition_day["targets"],
+            "percent": nutrition_day["percent"],
+        },
+        "water": {
+            "total_ml": water["total_ml"],
+            "target_ml": water["target_ml"],
+            "percent": water["percent"],
+        },
         "recurring": await finance.upcoming_recurring(user.id, days=3),
+        "debts": await finance.upcoming_debts(user.id, days=7),
     }
 
 

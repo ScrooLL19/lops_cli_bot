@@ -1,4 +1,7 @@
-"""Обработчики Telegram-бота LOPS: команды, быстрый ввод трат, inline-кнопки, фото-чеки."""
+"""Обработчики Telegram-бота LOPS: команды, быстрый ввод трат, inline-кнопки, фото-чеки.
+
+Плюс текстовый ввод воды/веса/еды (КБЖУ по справочнику) и долгов.
+"""
 
 from __future__ import annotations
 
@@ -40,7 +43,10 @@ HELP_TEXT = (
     "• <code>5к такси</code>, <code>1500.50</code> — «к/тыс» и копейки\n"
     "• <code>вчера 500 продукты</code> — запись на вчера\n\n"
     "📷 Пришлите фото чека или еды — распознаю и запишу автоматически.\n"
-    "💧 Вода/вес текстом: <code>вода 250</code>, <code>вес 80</code>.\n\n"
+    "💧 Вода/вес текстом: <code>вода 250</code>, <code>вес 80</code>.\n"
+    "🍽 Еда текстом: <code>еда 200 гречка</code> — КБЖУ по справочнику.\n"
+    "💳 Долг текстом: <code>долг Аня 500</code> (мне должны) / "
+    "<code>я должен Аня 500</code>.\n\n"
     "Команды:\n"
     "/today — сводка на сегодня\n"
     "/balance — баланс за месяц\n"
@@ -351,6 +357,120 @@ async def _handle_nutrition_text(message: Message) -> bool:
     return True
 
 
+_FOOD_RE = re.compile(
+    r"^(?:еда|съел[аи]?|поел[аи]?|покушала?)\s+(.+)$", re.IGNORECASE
+)
+
+
+def _parse_food_text(text: str) -> dict | None:
+    """Разобрать «еда 200 гречка» / «еда гречка 200» → {weight, query} (вес по умолчанию 100 г)."""
+    m = _FOOD_RE.match((text or "").strip())
+    if not m:
+        return None
+    rest = m.group(1).strip()
+    num = re.search(r"\d+(?:[.,]\d+)?", rest)
+    weight = 100.0
+    query = rest
+    if num:
+        weight = float(num.group().replace(",", "."))
+        query = (rest[: num.start()] + " " + rest[num.end():]).strip()
+    query = re.sub(r"\s+", " ", query).strip(" ,")
+    if not query or weight <= 0:
+        return None
+    return {"weight": weight, "query": query}
+
+
+_DEBT_I_OWE_PREFIXES = ("я должен", "должен", "занял", "взял в долг", "взяла в долг")
+_DEBT_OWED_PREFIXES = ("мне должны", "долг", "одолжил", "дал в долг", "дала в долг")
+
+
+def _parse_debt_text(text: str) -> dict | None:
+    """Разобрать «долг Аня 500» / «я должен Аня 500» → {counterparty, amount_cents, direction}."""
+    raw = (text or "").strip()
+    low = raw.lower()
+    direction: str | None = None
+    rest = ""
+    for prefix in _DEBT_I_OWE_PREFIXES:
+        if low.startswith(prefix):
+            direction = finance.DEBT_I_OWE
+            rest = raw[len(prefix):]
+            break
+    if direction is None:
+        for prefix in _DEBT_OWED_PREFIXES:
+            if low.startswith(prefix):
+                direction = finance.DEBT_OWED_TO_ME
+                rest = raw[len(prefix):]
+                break
+    if direction is None:
+        return None
+    rest = rest.strip()
+    num = re.search(r"\d[\d\s]*(?:[.,]\d+)?", rest)
+    if not num:
+        return None
+    amount = float(num.group().replace(" ", "").replace(",", "."))
+    if amount <= 0:
+        return None
+    counterparty = (rest[: num.start()] + " " + rest[num.end():]).strip()
+    counterparty = re.sub(r"\s+", " ", counterparty).strip(" ,")
+    counterparty = re.sub(r"^у\s+", "", counterparty, flags=re.IGNORECASE)
+    return {
+        "counterparty": counterparty or "Без имени",
+        "amount_cents": int(round(amount * 100)),
+        "direction": direction,
+    }
+
+
+async def _handle_food_text(message: Message) -> bool:
+    """Текстовый ввод еды: «еда 200 гречка» — КБЖУ по справочнику продуктов. True — обработано."""
+    parsed = _parse_food_text(message.text or "")
+    if parsed is None:
+        return False
+    user_id = message.from_user.id
+    products = await nutrition.list_products(user_id, parsed["query"])
+    if not products:
+        await message.answer(
+            f"🍽 Не нашёл продукт «{html.escape(parsed['query'])}» в справочнике.\n"
+            "Добавьте его в Mini App (Питание → Продукты) или укажите название точнее."
+        )
+        return True
+    product = products[0]
+    macros = nutrition.scale_macros(product, parsed["weight"])
+    await nutrition.add_entry(
+        user_id,
+        product["name"],
+        macros["calories"],
+        macros["protein"],
+        macros["fat"],
+        macros["carbs"],
+        weight=parsed["weight"],
+    )
+    await message.answer(
+        f"🍽 <b>{html.escape(product['name'])}</b>, {parsed['weight']:g} г\n"
+        f"{macros['calories']:g} ккал · Б {macros['protein']:g} · "
+        f"Ж {macros['fat']:g} · У {macros['carbs']:g}"
+    )
+    return True
+
+
+async def _handle_debt_text(message: Message) -> bool:
+    """Текстовый ввод долга: «долг Аня 500», «я должен Аня 500». True — обработано."""
+    parsed = _parse_debt_text(message.text or "")
+    if parsed is None:
+        return False
+    await finance.create_debt(
+        message.from_user.id,
+        parsed["counterparty"],
+        parsed["amount_cents"],
+        parsed["direction"],
+    )
+    who = "я должен" if parsed["direction"] == finance.DEBT_I_OWE else "мне должны"
+    await message.answer(
+        f"💳 Долг записан: <b>{html.escape(parsed['counterparty'])}</b> — "
+        f"{finance.format_money(parsed['amount_cents'])} ({who})."
+    )
+    return True
+
+
 async def _build_tx_confirmation(user_id: int, tx_id: int) -> str:
     """Текст подтверждения операции (актуальное состояние из БД)."""
     tx = await finance.get_transaction(user_id, tx_id)
@@ -437,6 +557,10 @@ async def handle_text(message: Message) -> None:
     await _ensure_user(message)
 
     if await _handle_nutrition_text(message):
+        return
+    if await _handle_food_text(message):
+        return
+    if await _handle_debt_text(message):
         return
 
     parsed = finance.parse_transaction(message.text)

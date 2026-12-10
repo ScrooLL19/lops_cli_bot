@@ -42,10 +42,19 @@ class ParsedTransaction:
     comment: str = ""
     # Тип задан явно (знак +/− или слово-маркер), а не выбран по умолчанию.
     type_explicit: bool = False
+    # Смещение даты в днях (0 — сегодня, −1 — вчера, −2 — позавчера).
+    day_offset: int = 0
 
 
-# Сумма может стоять в любом месте строки: «350 кофе» и «кофе 350» равнозначны.
-_AMOUNT_RE = re.compile(r"(?P<sign>[+-])?\s*(?P<amount>\d[\d\s_]*(?:[.,]\d{1,2})?)")
+# Сумма в любом месте строки: «350 кофе» / «кофе 350». Множители «к»/«тыс» учтены.
+_AMOUNT_RE = re.compile(
+    r"(?P<sign>[+-])?\s*(?P<amount>\d[\d\s_]*(?:[.,]\d{1,2})?)"
+    r"(?P<mult>\s?(?:к|k|тыс\.?|тысяч[аи]?))?(?![а-яёa-z])",
+    re.IGNORECASE,
+)
+_MULTIPLIERS = {"к": 1000, "k": 1000, "тыс": 1000, "тыс.": 1000, "тысяча": 1000, "тысячи": 1000}
+_CURRENCY_RE = re.compile(r"\bруб\w*\b", re.IGNORECASE)
+_DATE_WORDS = {"позавчера": -2, "вчера": -1, "сегодня": 0}
 
 # Слова-маркеры для определения типа, когда нет явного знака +/−.
 _INCOME_WORDS = (
@@ -72,10 +81,11 @@ def _detect_type(sign: str | None, comment: str) -> tuple[str, bool]:
 
 
 def parse_transaction(text: str) -> ParsedTransaction | None:
-    """Разобрать строку с суммой в любом месте: «350 кофе» / «кофе 350» / «+50000 аванс».
+    """Разобрать строку с суммой в любом месте: «350 кофе» / «кофе 350» / «5к такси».
 
-    Тип определяется знаком (+/−), затем словами-маркерами; при отсутствии обоих
-    считается расходом (``type_explicit=False``). Возвращает None, если суммы нет.
+    Поддержаны множители «к»/«тыс», слова-валюты (руб/₽) и относительная дата
+    (сегодня/вчера/позавчера). Тип определяется знаком (+/−) или словами-маркерами;
+    при отсутствии обоих считается расходом (``type_explicit=False``).
     """
     text = (text or "").strip()
     if not text:
@@ -93,12 +103,31 @@ def parse_transaction(text: str) -> ParsedTransaction | None:
     if amount <= 0:
         return None
 
+    mult = (match.group("mult") or "").strip().lower()
+    if mult in _MULTIPLIERS:
+        amount *= _MULTIPLIERS[mult]
+
     cents = int((amount * 100).to_integral_value(rounding=ROUND_HALF_UP))
-    # Комментарий — всё, что осталось вне найденной суммы (и её знака).
+    # Комментарий — всё, что осталось вне суммы (и её знака/множителя).
     comment = " ".join((text[: match.start()] + " " + text[match.end():]).split())
+    comment = _CURRENCY_RE.sub(" ", comment).replace("₽", " ")
+    comment = " ".join(token for token in comment.split() if any(c.isalnum() for c in token))
+
+    day_offset = 0
+    for word, offset in _DATE_WORDS.items():
+        if re.search(rf"\b{word}\b", comment, flags=re.IGNORECASE):
+            day_offset = offset
+            comment = re.sub(rf"\b{word}\b", " ", comment, flags=re.IGNORECASE)
+            comment = " ".join(comment.split())
+            break
+
     tx_type, explicit = _detect_type(match.group("sign"), comment)
     return ParsedTransaction(
-        type=tx_type, amount_cents=cents, comment=comment, type_explicit=explicit
+        type=tx_type,
+        amount_cents=cents,
+        comment=comment,
+        type_explicit=explicit,
+        day_offset=day_offset,
     )
 
 
@@ -222,6 +251,7 @@ async def add_transaction(
     category_id: int | None,
     comment: str = "",
     receipt_data: str | None = None,
+    created_at: str | None = None,
 ) -> int:
     db = get_db()
     return await db.execute_returning_id(
@@ -229,7 +259,15 @@ async def add_transaction(
         INSERT INTO transactions (user_id, category_id, type, amount, comment, receipt_data, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
-        (user_id, category_id, type, amount_cents, comment, receipt_data, utcnow_iso()),
+        (
+            user_id,
+            category_id,
+            type,
+            amount_cents,
+            comment,
+            receipt_data,
+            created_at or utcnow_iso(),
+        ),
     )
 
 

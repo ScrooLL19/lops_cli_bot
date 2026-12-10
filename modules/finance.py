@@ -30,6 +30,7 @@ FALLBACK_INCOME = "Прочий доход"
 
 CATEGORY_FIELDS = {"name", "icon", "type", "monthly_limit", "keywords", "is_archived"}
 RECURRING_FIELDS = {"title", "amount", "category_id", "day_of_month", "remind_days_before", "is_active", "type"}
+TRANSACTION_FIELDS = {"type", "category_id", "amount", "comment"}
 
 
 @dataclass
@@ -238,6 +239,18 @@ async def get_transaction(user_id: int, transaction_id: int) -> dict | None:
         "SELECT * FROM transactions WHERE id = ? AND user_id = ?", (transaction_id, user_id)
     )
     return dict(row) if row else None
+
+
+async def update_transaction(user_id: int, transaction_id: int, **fields) -> None:
+    """Обновить поля операции: тип, категория, сумма, комментарий."""
+    data = {k: v for k, v in fields.items() if k in TRANSACTION_FIELDS}
+    if not data:
+        return
+    assignments = ", ".join(f"{key} = ?" for key in data)
+    params = list(data.values()) + [transaction_id, user_id]
+    await get_db().execute(
+        f"UPDATE transactions SET {assignments} WHERE id = ? AND user_id = ?", params
+    )
 
 
 async def soft_delete_transaction(user_id: int, transaction_id: int) -> bool:

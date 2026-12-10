@@ -7,7 +7,14 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 # Форматы callback_data:
 #   nav:<section>                     (today/balance/stats/food/water/debts)
 #   tpl:<template_id>                 (быстрая трата из шаблона)
+#   flow:type:<income|expense>        (уточнение типа новой операции)
+#   flow:cancel                       (отмена уточнения типа)
 #   tx:cancel:<transaction_id>
+#   tx:type:<transaction_id>          (переключить тип операции)
+#   tx:cat:<transaction_id>           (показать выбор категории)
+#   tx:set:<transaction_id>:<cat_id>  (установить категорию)
+#   tx:amt:<transaction_id>           (запросить новую сумму)
+#   tx:menu:<transaction_id>          (вернуться к действиям)
 #   habit:done:<habit_id>:<log_date>
 #   habit:step:<habit_id>:<log_date>
 #   habit:snooze:<habit_id>
@@ -17,16 +24,58 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 
 def transaction_actions(transaction_id: int) -> InlineKeyboardMarkup:
-    """Кнопка отмены ошибочной записи."""
+    """Кнопки правки и отмены записи: тип, категория, сумма, отмена."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🔀 Тип", callback_data=f"tx:type:{transaction_id}"),
+                InlineKeyboardButton(text="🏷 Категория", callback_data=f"tx:cat:{transaction_id}"),
+                InlineKeyboardButton(text="✏️ Сумма", callback_data=f"tx:amt:{transaction_id}"),
+            ],
             [
                 InlineKeyboardButton(
                     text="↩️ Отменить запись", callback_data=f"tx:cancel:{transaction_id}"
                 )
-            ]
+            ],
         ]
     )
+
+
+def type_choice_keyboard() -> InlineKeyboardMarkup:
+    """Уточнение типа операции при неоднозначном вводе (callback ``flow:*``)."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="➖ Расход", callback_data="flow:type:expense"),
+                InlineKeyboardButton(text="➕ Доход", callback_data="flow:type:income"),
+            ],
+            [InlineKeyboardButton(text="✖️ Отмена", callback_data="flow:cancel")],
+        ]
+    )
+
+
+def category_picker_keyboard(
+    transaction_id: int, categories: list[dict]
+) -> InlineKeyboardMarkup:
+    """Список категорий для смены категории операции (callback ``tx:set:<tx>:<cat>``)."""
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for category in categories[:12]:
+        label = f"{category.get('icon') or ''} {category.get('name') or ''}".strip()
+        row.append(
+            InlineKeyboardButton(
+                text=label[:40], callback_data=f"tx:set:{transaction_id}:{category['id']}"
+            )
+        )
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append(
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"tx:menu:{transaction_id}")]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def nutrition_actions(entry_id: int) -> InlineKeyboardMarkup:

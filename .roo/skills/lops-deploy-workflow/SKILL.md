@@ -101,10 +101,12 @@ ssh -i "%USERPROFILE%\.ssh\lops_pi" -o BatchMode=yes root@192.168.0.151 "cd /opt
 
 **Как применить (хранить в Windows Credential Manager, не в репозитории):**
 - **Вариант 1 (проще):** при следующем `git push` в окне GCM выбрать вход по токену и вставить PAT как пароль — GCM сохранит его.
-- **Вариант 2 (скриптом):**
+- **Вариант 2 (скриптом, cmd.exe):** в cmd нельзя подавать ввод через `echo … | git credential approve` — оператор `|` применяется только к последней команде, и в git уйдёт одна строка `password=…` (ошибка `Invalid URI`). Подавай ввод через файл:
 
   ```
-  printf "protocol=https\nhost=github.com\nusername=ScrooLL19\npassword=<TOKEN>\n" | git credential approve
+  > "%TEMP%\gc.txt" (echo protocol=https& echo host=github.com& echo username=ScrooLL19& echo password=<TOKEN>)
+  git credential approve < "%TEMP%\gc.txt"
+  del "%TEMP%\gc.txt"
   ```
 
 **Безопасность:** токен **не** коммитить и не вписывать в URL remote (`.git/config`) — только в Credential Manager.

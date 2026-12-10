@@ -47,12 +47,22 @@ async def format_morning_briefing(user_id: int) -> str:
     if checklist:
         lines.append("✅ <b>Привычки:</b>")
         for item in checklist:
-            done = item.get("log") and item["log"]["status"] in ("done", "frozen")
-            mark = "✅" if done else "⬜"
+            log = item.get("log")
+            done = habits.is_completed(item, log)
+            if done:
+                mark = "✅"
+            elif item["habit_type"] == habits.COUNTER and int((log or {}).get("value") or 0) > 0:
+                mark = "◐"
+            else:
+                mark = "○"
+            progress = ""
+            if item["habit_type"] == habits.COUNTER:
+                value = int((log or {}).get("value") or 0)
+                progress = f" {value}/{int(item['target_value'] or 1)}"
             streak = f" 🔥{item['streak']}" if item.get("streak") else ""
-            lines.append(f"{mark} {item['icon']} {item['title']}{streak}")
+            lines.append(f"{mark} {item['icon']} {item['title']}{progress}{streak}")
     else:
-        lines.append("✅ Привычек на сегодня нет.")
+        lines.append("— Привычек на сегодня нет.")
     lines.append("")
 
     lines.append("💰 <b>Бюджет:</b>")
@@ -88,7 +98,8 @@ async def format_evening_checkin(
     pending = [
         item
         for item in checklist
-        if not (item.get("log") and item["log"]["status"] in ("done", "frozen", "skipped"))
+        if not habits.is_completed(item, item.get("log"))
+        and not (item.get("log") and item["log"]["status"] == "skipped")
     ]
     spent = await _today_spending(user_id, tz_name)
 

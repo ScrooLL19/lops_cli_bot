@@ -324,7 +324,7 @@ function shiftMonth(ym, delta) {
 }
 
 function renderCalendar(cal, heat) {
-  const statusClass = { done: "done", skipped: "skipped", frozen: "frozen", relapse: "relapse", missed: "missed" };
+  const statusClass = { done: "done", partial: "partial", skipped: "skipped", frozen: "frozen", relapse: "relapse", missed: "missed" };
   if (!cal.habits || !cal.habits.length) { $("#calendar").innerHTML = '<div class="muted">Нет привычек</div>'; return; }
   const habit = cal.habits.find((h) => h.id === state.selectedHabitId) || cal.habits[0];
   const logs = habit.logs || {};
@@ -332,16 +332,35 @@ function renderCalendar(cal, heat) {
   const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const isDaily = habit.schedule_type === "daily";
+  const isCounter = habit.habit_type === "counter";
+  const target = Number(habit.target_value || 1);
   const sched = Array.isArray(habit.schedule_value) ? habit.schedule_value : [0, 1, 2, 3, 4, 5, 6];
+  const scheduled = (dt) => isDaily && sched.includes((dt.getDay() + 6) % 7);
   let cells = "";
   for (let d = 1; d <= cal.days; d++) {
     const dt = new Date(cal.year, cal.month - 1, d);
     const key = `${cal.year}-${String(cal.month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    let st = logs[key];
-    // Для ежедневных привычек прошлые запланированные, но не отмеченные дни — «пропуск».
-    if (!st && isDaily && dt < todayMid && sched.includes((dt.getDay() + 6) % 7)) st = "missed";
+    const log = logs[key];
+    let st = null;
+    let style = "";
+    let title = "";
+    if (isCounter) {
+      const value = Number((log && log.value) || 0);
+      if (value >= target) st = "done";
+      else if (value > 0) st = "partial";
+      else if (scheduled(dt) && dt < todayMid) st = "missed";
+      if (value > 0) {
+        // Heatmap интенсивности: насыщенность ∝ value/target.
+        const alpha = (0.15 + 0.5 * Math.min(1, value / target)).toFixed(2);
+        style = ` style="background:rgba(63,185,80,${alpha});border-color:var(--success);color:var(--success)"`;
+        title = ` title="${value}/${target}"`;
+      }
+    } else {
+      st = log ? log.status : null;
+      if (!st && scheduled(dt) && dt < todayMid) st = "missed";
+    }
     const todayCls = key === todayKey ? " today" : "";
-    cells += `<div class="cal-cell ${statusClass[st] || ""}${todayCls}">${d}</div>`;
+    cells += `<div class="cal-cell ${statusClass[st] || ""}${todayCls}"${style}${title}>${d}</div>`;
   }
   const percentLine = heat ? `<div class="hm-line">Выполнено за месяц: <b>${heat.done}/${heat.scheduled}</b> (${heat.percent}%)</div>` : "";
   const monthLabel = `${MONTHS_FULL_RU[cal.month - 1]} ${cal.year}`;
@@ -357,6 +376,7 @@ function renderCalendar(cal, heat) {
     <div class="calendar">${cells}</div>
     <div class="legend cal-legend">
       <span class="item"><span class="dot" style="background:var(--success)"></span>выполнено</span>
+      <span class="item"><span class="dot" style="background:rgba(63,185,80,.45)"></span>частично</span>
       <span class="item"><span class="dot" style="background:var(--accent)"></span>заморожено</span>
       <span class="item"><span class="dot" style="background:var(--muted)"></span>пропущено</span>
       <span class="item"><span class="dot" style="background:var(--danger)"></span>пропуск / срыв</span>
@@ -408,12 +428,13 @@ async function renderToday() {
 
   $("#today-habits").innerHTML = `<h2>Привычки на сегодня</h2>` + (data.habits.length ? data.habits.map((h) => {
     const log = h.log || {};
-    const isDone = ["done", "frozen"].includes(log.status);
-    const isSkip = log.status === "skipped";
     const isCounter = h.habit_type === "counter";
     const isAvoid = h.habit_type === "avoid";
     const value = Number(log.value || 0);
     const target = Number(h.target_value || 1);
+    // Для счётчика выполнение = достижение цели; иначе — по статусу.
+    const isDone = isCounter ? value >= target : ["done", "frozen"].includes(log.status);
+    const isSkip = log.status === "skipped";
     const pct = isCounter ? Math.min(100, Math.round((value / target) * 100)) : 0;
     const mark = isDone ? "✓" : isSkip ? "–" : (isCounter && value > 0 ? "◐" : "○");
     const cls = isDone ? " is-done" : isSkip ? " is-skip" : "";
@@ -422,10 +443,13 @@ async function renderToday() {
       ? `<div class="sub">${value}/${target}${h.unit ? " " + esc(h.unit) : ""}${streakText ? " · " + streakText : ""}</div>
          <div class="progress ${isDone ? "success" : ""}"><span style="width:${pct}%"></span></div>`
       : `<div class="sub">${streakText || (isDone ? "выполнено" : isSkip ? "пропущено" : "не отмечено")}</div>`;
+    const action = isCounter
+      ? `<button class="icon" data-step="${h.id}" aria-label="Добавить шаг">＋</button>`
+      : `<button class="icon" data-habit="${h.id}" data-done="${isDone ? 1 : 0}" aria-label="${isDone ? "Снять отметку" : "Отметить"}">${isDone ? "↩" : "✓"}</button>`;
     return `<div class="list-item today-habit${cls}">
       <span class="th-mark">${mark}</span>
       <div class="grow"><div class="title">${esc(h.icon)} ${esc(h.title)}</div>${meta}</div>
-      <button class="icon" data-habit="${h.id}" data-done="${isDone ? 1 : 0}" aria-label="${isDone ? "Снять отметку" : "Отметить"}">${isDone ? "↩" : "✓"}</button>
+      ${action}
     </div>`;
   }).join("") : '<div class="muted">Привычек на сегодня нет</div>');
 
@@ -439,6 +463,10 @@ async function renderToday() {
     if (btn.dataset.done === "1") return;
     await api(`/api/habits/${id}/log`, { method: "POST", body: JSON.stringify({ status: "done" }) });
     haptic("medium"); toast("Отмечено"); renderToday();
+  }));
+  $$("#today-habits [data-step]").forEach((btn) => btn.addEventListener("click", async () => {
+    await api(`/api/habits/${btn.dataset.step}/step`, { method: "POST", body: JSON.stringify({}) });
+    haptic("light"); toast("Шаг добавлен"); renderToday();
   }));
 }
 
@@ -743,7 +771,7 @@ async function renderHabits() {
       <span class="chev" aria-hidden="true">›</span>
       ${h.habit_type === "counter" ? `<button class="icon" data-step="${h.id}" title="Добавить шаг">➕</button>` : ""}
       <button class="icon" data-edit="${h.id}" title="Изменить">✏️</button>
-      <button class="icon" data-log="${h.id}" title="Отметить">✔️</button>
+      ${h.habit_type === "counter" ? "" : `<button class="icon" data-log="${h.id}" title="Отметить">✔️</button>`}
     </div>`).join("") : '<div class="muted">Привычек пока нет</div>';
   renderCalendar(calendar, heat);
   renderRoutines(routines);

@@ -84,3 +84,33 @@ async def test_increment_missing_habit_raises(db) -> None:
     await database.get_db().ensure_user(3, "tester", timezone_name="UTC")
     with pytest.raises(ValueError):
         await habits.increment_habit(3, 9999, step=1, log_date="2024-01-01")
+
+
+async def test_counter_increment_below_target_is_progress(db) -> None:
+    habit_id = await _make_counter(target=3)
+    log = await habits.increment_habit(1, habit_id, step=1)
+    assert log["value"] == 1
+    assert log["status"] == habits.STATUS_PROGRESS
+
+
+async def test_counter_reaching_target_is_done(db) -> None:
+    habit_id = await _make_counter(target=2)
+    await habits.increment_habit(1, habit_id, step=1)
+    log = await habits.increment_habit(1, habit_id, step=1)
+    assert log["value"] == 2
+    assert log["status"] == habits.STATUS_DONE
+
+
+async def test_is_completed_counter_uses_value_vs_target(db) -> None:
+    habit_id = await _make_counter(target=3)
+    habit = await habits.get_habit(1, habit_id)
+    assert habits.is_completed(habit, None) is False
+    assert habits.is_completed(habit, {"status": habits.STATUS_PROGRESS, "value": 2}) is False
+    assert habits.is_completed(habit, {"status": habits.STATUS_PROGRESS, "value": 3}) is True
+
+
+async def test_log_done_completes_counter_to_target(db) -> None:
+    habit_id = await _make_counter(target=4)
+    log = await habits.log_habit(1, habit_id, "2024-01-01", habits.STATUS_DONE)
+    assert int(log["value"]) == 4
+    assert log["status"] == habits.STATUS_DONE

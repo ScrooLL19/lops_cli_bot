@@ -19,6 +19,9 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 #   habit:step:<habit_id>:<log_date>
 #   habit:snooze:<habit_id>
 #   habit:skip:<habit_id>:<log_date>
+#   chk:done:<habit_id>:<log_date>    (вечерний чек-ин: отметить)
+#   chk:step:<habit_id>:<log_date>    (вечерний чек-ин: шаг счётчика)
+#   chk:skip:<habit_id>:<log_date>    (вечерний чек-ин: пропустить)
 #   rec:pay:<recurring_id>
 #   nut:del:<entry_id>
 
@@ -104,6 +107,44 @@ def habit_actions(habit_id: int, log_date: str, is_counter: bool) -> InlineKeybo
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
+
+
+def evening_checkin_keyboard(
+    pending: list[dict], log_date: str
+) -> InlineKeyboardMarkup | None:
+    """Единая клавиатура вечернего чек-ина: блок на каждую незакрытую привычку.
+
+    Первая строка блока — кнопка ``✅ <иконка> <название>`` (отметить выполнение),
+    вторая — действия: ``➕ Шаг`` (только счётчики) и ``⏭ Пропустить``.
+    Возвращает ``None``, если закрывать нечего.
+    """
+    if not pending:
+        return None
+    rows: list[list[InlineKeyboardButton]] = []
+    for item in pending:
+        habit_id = item["id"]
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"✅ {item['icon']} {item['title']}",
+                    callback_data=f"chk:done:{habit_id}:{log_date}",
+                )
+            ]
+        )
+        actions: list[InlineKeyboardButton] = []
+        if item.get("habit_type") == "counter":
+            actions.append(
+                InlineKeyboardButton(
+                    text="➕ Шаг", callback_data=f"chk:step:{habit_id}:{log_date}"
+                )
+            )
+        actions.append(
+            InlineKeyboardButton(
+                text="⏭ Пропустить", callback_data=f"chk:skip:{habit_id}:{log_date}"
+            )
+        )
+        rows.append(actions)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def recurring_actions(recurring_id: int) -> InlineKeyboardMarkup:

@@ -11,6 +11,7 @@ import re
 from datetime import timedelta, timezone
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -909,6 +910,53 @@ async def on_habit_skip(callback: CallbackQuery) -> None:
     await callback.answer("⏭ Пропущено")
     if callback.message:
         await callback.message.edit_reply_markup(reply_markup=None)
+
+
+# --------------------------- Вечерний чек-ин (единое сообщение) ---------------------------
+
+
+async def _refresh_checkin(callback: CallbackQuery) -> None:
+    """Перерисовать сообщение вечернего чек-ина: живой чек-лист + единая клавиатура."""
+    if callback.message is None:
+        return
+    text, keyboard = await notifications.format_evening_checkin(callback.from_user.id)
+    try:
+        await callback.message.edit_text(text, reply_markup=keyboard)
+    except TelegramBadRequest:
+        # Контент не изменился (двойной тап) — просто игнорируем.
+        pass
+
+
+@router.callback_query(F.data.startswith("chk:done:"))
+async def on_chk_done(callback: CallbackQuery) -> None:
+    _, _, habit_id, log_date = callback.data.split(":")
+    habit = await habits.get_habit(callback.from_user.id, int(habit_id))
+    value = int(habit["target_value"]) if habit and habit["habit_type"] == habits.COUNTER else None
+    await habits.log_habit(
+        callback.from_user.id, int(habit_id), log_date, habits.STATUS_DONE, value=value
+    )
+    await callback.answer(f"✅ {habit['icon']} {habit['title']}" if habit else "✅ Отмечено")
+    await _refresh_checkin(callback)
+
+
+@router.callback_query(F.data.startswith("chk:step:"))
+async def on_chk_step(callback: CallbackQuery) -> None:
+    _, _, habit_id, log_date = callback.data.split(":")
+    log = await habits.increment_habit(callback.from_user.id, int(habit_id), log_date=log_date)
+    habit = await habits.get_habit(callback.from_user.id, int(habit_id))
+    unit = habit["unit"] if habit else ""
+    await callback.answer(f"➕ {log['value']} {unit}".strip())
+    await _refresh_checkin(callback)
+
+
+@router.callback_query(F.data.startswith("chk:skip:"))
+async def on_chk_skip(callback: CallbackQuery) -> None:
+    _, _, habit_id, log_date = callback.data.split(":")
+    await habits.log_habit(
+        callback.from_user.id, int(habit_id), log_date, habits.STATUS_SKIPPED
+    )
+    await callback.answer("⏭ Пропущено")
+    await _refresh_checkin(callback)
 
 
 @router.callback_query(F.data.startswith("rec:pay:"))

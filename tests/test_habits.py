@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from modules.habits import HABIT_TEMPLATES, is_scheduled_on, matches_part_of_day
+from modules.habits import HABIT_TEMPLATES, is_on_pace, is_scheduled_on, matches_part_of_day
 
 
 def _habit(schedule_type: str, schedule_value) -> dict:
@@ -50,3 +50,36 @@ def test_matches_part_of_day() -> None:
     # Вечером — всё (включая незакрытые утренние).
     assert matches_part_of_day(evening, "evening") is True
     assert matches_part_of_day(morning, "evening") is True
+
+
+def _counter(target: int = 8, times: list[str] | None = None) -> dict:
+    return {
+        "habit_type": "counter",
+        "target_value": target,
+        "remind_times": times or ["09:00", "21:00"],
+    }
+
+
+def test_is_on_pace_counter_ahead_of_schedule() -> None:
+    # Окно 09:00–21:00 (720 мин); в 15:00 прошло 360 → ожидается 8 * 360/720 = 4.
+    habit = _counter(target=8, times=["09:00", "21:00"])
+    assert is_on_pace(habit, 4, "15:00") is True   # ровно в темпе — не дёргаем
+    assert is_on_pace(habit, 5, "15:00") is True   # опережает темп
+    assert is_on_pace(habit, 3, "15:00") is False  # отстаёт — напомним
+
+
+def test_is_on_pace_start_of_window_not_skipped() -> None:
+    # В самом начале окна (elapsed = 0) напоминание не пропускается.
+    habit = _counter(target=8, times=["09:00", "21:00"])
+    assert is_on_pace(habit, 0, "09:00") is False
+    assert is_on_pace(habit, 1, "09:00") is True  # уже что-то сделал — не дёргаем
+
+
+def test_is_on_pace_not_applicable() -> None:
+    # Не счётчик — адаптивность не применяется.
+    boolean_habit = {"habit_type": "boolean", "target_value": 1, "remind_times": ["09:00", "15:00"]}
+    assert is_on_pace(boolean_habit, 1, "15:00") is False
+    # Одно напоминание — темпа нет.
+    assert is_on_pace(_counter(times=["09:00"]), 5, "09:00") is False
+    # Нулевая цель — пропускаем.
+    assert is_on_pace(_counter(target=0, times=["09:00", "21:00"]), 0, "15:00") is False

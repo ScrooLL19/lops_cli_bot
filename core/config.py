@@ -52,9 +52,7 @@ class Settings(BaseSettings):
     evening_time: str = "23:00"
     backup_time: str = "03:00"
 
-    # --------------------- Self-update ---------------------
-    self_update_enabled: bool = True
-    git_repo_url: str = "https://github.com/ScrooLL19/LOPS"
+    # --------------------- Обновление (deploy/update.sh) ---------------------
     git_branch: str = "main"
     app_dir: str = "/opt/lops_cli_bot"
 

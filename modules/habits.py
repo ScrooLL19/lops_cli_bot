@@ -22,6 +22,12 @@ AVOID = "avoid"
 DAILY = "daily"
 WEEKLY_TARGET = "weekly_target"
 
+# К какой части суток относится привычка (для брифинга/чек-ина).
+MORNING = "morning"
+EVENING = "evening"
+ANYTIME = "anytime"
+PART_OF_DAY = (MORNING, EVENING, ANYTIME)
+
 STATUS_DONE = "done"
 STATUS_PROGRESS = "progress"
 STATUS_SKIPPED = "skipped"
@@ -39,6 +45,7 @@ HABIT_FIELDS = {
     "schedule_type",
     "schedule_value",
     "remind_times",
+    "part_of_day",
     "is_archived",
 }
 
@@ -107,14 +114,18 @@ async def create_habit(
     schedule_type: str = DAILY,
     schedule_value: list | int | None = None,
     remind_times: list[str] | None = None,
+    part_of_day: str = ANYTIME,
 ) -> int:
     if schedule_value is None:
         schedule_value = list(range(7)) if schedule_type == DAILY else 3
+    if part_of_day not in PART_OF_DAY:
+        part_of_day = ANYTIME
     return await get_db().execute_returning_id(
         """
         INSERT INTO habits (user_id, title, icon, habit_type, target_value, step_value,
-                            min_value, unit, schedule_type, schedule_value, remind_times)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            min_value, unit, schedule_type, schedule_value, remind_times,
+                            part_of_day)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             user_id,
@@ -128,6 +139,7 @@ async def create_habit(
             schedule_type,
             json.dumps(schedule_value),
             json.dumps(remind_times or []),
+            part_of_day,
         ),
     )
 
@@ -434,6 +446,23 @@ async def today_checklist(user_id: int) -> list[dict]:
         streak = await compute_streak(user_id, habit)
         result.append({**habit, "log": log, "streak": streak})
     return result
+
+
+def matches_part_of_day(item: dict, part: str) -> bool:
+    """Подходит ли привычка для указанной части суток.
+
+    ``morning`` → только ``morning`` и ``anytime`` (вечерние утром не спрашиваем);
+    ``evening`` → всё (вечерний чек-ин показывает все незакрытые привычки,
+    включая незакрытые утренние).
+    """
+    if part == MORNING:
+        return (item.get("part_of_day") or ANYTIME) in (MORNING, ANYTIME)
+    return True
+
+
+async def checklist_for_part(user_id: int, part: str) -> list[dict]:
+    """Чек-лист привычек на сегодня, отфильтрованный по части суток."""
+    return [item for item in await today_checklist(user_id) if matches_part_of_day(item, part)]
 
 
 async def habits_due_now(user_id: int, local_dt: datetime | None = None) -> list[dict]:

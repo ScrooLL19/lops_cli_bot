@@ -915,11 +915,31 @@ async def on_habit_skip(callback: CallbackQuery) -> None:
 # --------------------------- Вечерний чек-ин (единое сообщение) ---------------------------
 
 
-async def _refresh_checkin(callback: CallbackQuery) -> None:
-    """Перерисовать сообщение вечернего чек-ина: живой чек-лист + единая клавиатура."""
+async def _apply_checkin_action(
+    user_id: int, action: str, habit_id: int, log_date: str
+) -> str:
+    """Выполнить действие над привычкой из чек-ина и вернуть текст тоста."""
+    habit = await habits.get_habit(user_id, habit_id)
+    if action == "done":
+        value = int(habit["target_value"]) if habit and habit["habit_type"] == habits.COUNTER else None
+        await habits.log_habit(user_id, habit_id, log_date, habits.STATUS_DONE, value=value)
+        return f"✅ {habit['icon']} {habit['title']}" if habit else "✅ Отмечено"
+    if action == "step":
+        log = await habits.increment_habit(user_id, habit_id, log_date=log_date)
+        unit = habit["unit"] if habit else ""
+        return f"➕ {log['value']} {unit}".strip()
+    await habits.log_habit(user_id, habit_id, log_date, habits.STATUS_SKIPPED)
+    return "⏭ Пропущено"
+
+
+async def _refresh_checkin(callback: CallbackQuery, part: str = "evening") -> None:
+    """Перерисовать сообщение брифинга/чек-ина: живой чек-лист + единая клавиатура."""
     if callback.message is None:
         return
-    text, keyboard = await notifications.format_evening_checkin(callback.from_user.id)
+    if part == "morning":
+        text, keyboard = await notifications.format_morning_briefing(callback.from_user.id)
+    else:
+        text, keyboard = await notifications.format_evening_checkin(callback.from_user.id)
     try:
         await callback.message.edit_text(text, reply_markup=keyboard)
     except TelegramBadRequest:
@@ -927,36 +947,15 @@ async def _refresh_checkin(callback: CallbackQuery) -> None:
         pass
 
 
-@router.callback_query(F.data.startswith("chk:done:"))
-async def on_chk_done(callback: CallbackQuery) -> None:
-    _, _, habit_id, log_date = callback.data.split(":")
-    habit = await habits.get_habit(callback.from_user.id, int(habit_id))
-    value = int(habit["target_value"]) if habit and habit["habit_type"] == habits.COUNTER else None
-    await habits.log_habit(
-        callback.from_user.id, int(habit_id), log_date, habits.STATUS_DONE, value=value
+@router.callback_query(F.data.startswith("chk:") | F.data.startswith("mor:"))
+async def on_checkin_action(callback: CallbackQuery) -> None:
+    """Действия из вечернего чек-ина и утреннего брифинга (адресно по привычке)."""
+    prefix, action, habit_id, log_date = callback.data.split(":")
+    toast = await _apply_checkin_action(
+        callback.from_user.id, action, int(habit_id), log_date
     )
-    await callback.answer(f"✅ {habit['icon']} {habit['title']}" if habit else "✅ Отмечено")
-    await _refresh_checkin(callback)
-
-
-@router.callback_query(F.data.startswith("chk:step:"))
-async def on_chk_step(callback: CallbackQuery) -> None:
-    _, _, habit_id, log_date = callback.data.split(":")
-    log = await habits.increment_habit(callback.from_user.id, int(habit_id), log_date=log_date)
-    habit = await habits.get_habit(callback.from_user.id, int(habit_id))
-    unit = habit["unit"] if habit else ""
-    await callback.answer(f"➕ {log['value']} {unit}".strip())
-    await _refresh_checkin(callback)
-
-
-@router.callback_query(F.data.startswith("chk:skip:"))
-async def on_chk_skip(callback: CallbackQuery) -> None:
-    _, _, habit_id, log_date = callback.data.split(":")
-    await habits.log_habit(
-        callback.from_user.id, int(habit_id), log_date, habits.STATUS_SKIPPED
-    )
-    await callback.answer("⏭ Пропущено")
-    await _refresh_checkin(callback)
+    await callback.answer(toast)
+    await _refresh_checkin(callback, "morning" if prefix == "mor" else "evening")
 
 
 @router.callback_query(F.data.startswith("rec:pay:"))

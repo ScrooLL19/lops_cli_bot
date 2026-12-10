@@ -73,7 +73,6 @@ set_env() {
 set_env APP_DIR "$APP_DIR"
 set_env GIT_REPO_URL "$REPO_URL"
 set_env GIT_BRANCH "$BRANCH"
-set_env SELF_UPDATE_ENABLED "true"
 set_env BOT_TOKEN "${BOT_TOKEN:-}"
 set_env ALLOWED_USERS "${ALLOWED_USERS:-}"
 set_env ADMIN_USER_ID "${ADMIN_USER_ID:-}"

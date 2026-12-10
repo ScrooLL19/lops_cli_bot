@@ -31,7 +31,8 @@ async def _send_morning(bot: Bot, user_id: int, period: str) -> None:
     db = get_db()
     if not await db.mark_notified(user_id, "morning", period):
         return
-    await _safe_send(bot, user_id, await notifications.format_morning_briefing(user_id))
+    text, keyboard = await notifications.format_morning_briefing(user_id)
+    await _safe_send(bot, user_id, text, keyboard)
 
     # Алерты по бюджету и лимитам категорий утром (идемпотентно)
     month = period[:7]

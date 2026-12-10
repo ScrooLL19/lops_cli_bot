@@ -22,6 +22,9 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 #   chk:done:<habit_id>:<log_date>    (вечерний чек-ин: отметить)
 #   chk:step:<habit_id>:<log_date>    (вечерний чек-ин: шаг счётчика)
 #   chk:skip:<habit_id>:<log_date>    (вечерний чек-ин: пропустить)
+#   mor:done:<habit_id>:<log_date>    (утренний брифинг: отметить)
+#   mor:step:<habit_id>:<log_date>    (утренний брифинг: шаг счётчика)
+#   mor:skip:<habit_id>:<log_date>    (утренний брифинг: пропустить)
 #   rec:pay:<recurring_id>
 #   nut:del:<entry_id>
 
@@ -109,25 +112,26 @@ def habit_actions(habit_id: int, log_date: str, is_counter: bool) -> InlineKeybo
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
 
 
-def evening_checkin_keyboard(
-    pending: list[dict], log_date: str
+def checkin_keyboard(
+    items: list[dict], log_date: str, prefix: str = "chk"
 ) -> InlineKeyboardMarkup | None:
-    """Единая клавиатура вечернего чек-ина: блок на каждую незакрытую привычку.
+    """Единая клавиатура чек-ина: блок на каждую незакрытую привычку.
 
-    Первая строка блока — кнопка ``✅ <иконка> <название>`` (отметить выполнение),
-    вторая — действия: ``➕ Шаг`` (только счётчики) и ``⏭ Пропустить``.
+    ``prefix`` — префикс callback (``chk`` — вечерний чек-ин, ``mor`` — утренний
+    брифинг). Первая строка блока — кнопка ``✅ <иконка> <название>`` (отметить
+    выполнение), вторая — действия: ``➕ Шаг`` (только счётчики) и ``⏭ Пропустить``.
     Возвращает ``None``, если закрывать нечего.
     """
-    if not pending:
+    if not items:
         return None
     rows: list[list[InlineKeyboardButton]] = []
-    for item in pending:
+    for item in items:
         habit_id = item["id"]
         rows.append(
             [
                 InlineKeyboardButton(
                     text=f"✅ {item['icon']} {item['title']}",
-                    callback_data=f"chk:done:{habit_id}:{log_date}",
+                    callback_data=f"{prefix}:done:{habit_id}:{log_date}",
                 )
             ]
         )
@@ -135,12 +139,12 @@ def evening_checkin_keyboard(
         if item.get("habit_type") == "counter":
             actions.append(
                 InlineKeyboardButton(
-                    text="➕ Шаг", callback_data=f"chk:step:{habit_id}:{log_date}"
+                    text="➕ Шаг", callback_data=f"{prefix}:step:{habit_id}:{log_date}"
                 )
             )
         actions.append(
             InlineKeyboardButton(
-                text="⏭ Пропустить", callback_data=f"chk:skip:{habit_id}:{log_date}"
+                text="⏭ Пропустить", callback_data=f"{prefix}:skip:{habit_id}:{log_date}"
             )
         )
         rows.append(actions)

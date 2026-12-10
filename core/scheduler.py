@@ -45,10 +45,8 @@ async def _send_morning(bot: Bot, user_id: int, period: str) -> None:
 async def _send_evening(bot: Bot, user_id: int, period: str) -> None:
     if not await get_db().mark_notified(user_id, "evening", period):
         return
-    text, actions = await notifications.format_evening_checkin(user_id)
-    await _safe_send(bot, user_id, text)
-    for label, kb in actions:
-        await _safe_send(bot, user_id, label, kb)
+    text, keyboard = await notifications.format_evening_checkin(user_id)
+    await _safe_send(bot, user_id, text, keyboard)
 
 
 async def _send_habit_reminders(bot: Bot, user_id: int, local_dt: datetime) -> None:

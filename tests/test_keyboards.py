@@ -88,3 +88,27 @@ def test_category_picker_keyboard() -> None:
     assert "tx:set:5:1" in cb
     assert "tx:set:5:2" in cb
     assert "tx:menu:5" in cb
+
+
+def test_evening_checkin_keyboard_builds_chk_callbacks() -> None:
+    pending = [
+        {"id": 1, "icon": "💧", "title": "Пить воду", "habit_type": "counter"},
+        {"id": 2, "icon": "🧘", "title": "Медитация", "habit_type": "boolean"},
+    ]
+    kb = keyboards.evening_checkin_keyboard(pending, "2026-12-10")
+    assert kb is not None
+    cb = _callbacks(kb)
+    # Каждая привычка адресна (свой id в callback).
+    assert "chk:done:1:2026-12-10" in cb
+    assert "chk:done:2:2026-12-10" in cb
+    assert "chk:skip:1:2026-12-10" in cb
+    # «Шаг» только у счётчика.
+    assert "chk:step:1:2026-12-10" in cb
+    assert "chk:step:2:2026-12-10" not in cb
+    # Кнопка-привычка подписана названием.
+    labels = [b.text for b in _buttons(kb)]
+    assert "✅ 💧 Пить воду" in labels
+
+
+def test_evening_checkin_keyboard_empty_is_none() -> None:
+    assert keyboards.evening_checkin_keyboard([], "2026-12-10") is None

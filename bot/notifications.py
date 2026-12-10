@@ -84,47 +84,54 @@ async def format_morning_briefing(user_id: int) -> str:
 
 async def format_evening_checkin(
     user_id: int,
-) -> tuple[str, list[tuple[str, InlineKeyboardMarkup]]]:
-    """Вечерний чек-ин: незакрытые привычки + итоги трат за день.
+) -> tuple[str, InlineKeyboardMarkup | None]:
+    """Вечерний чек-ин: живой чек-лист привычек за день + итоги трат.
 
-    Возвращает ``(текст, [(подпись привычки, клавиатура), ...])``, чтобы каждая
-    группа кнопок была подписана названием привычки (иначе «Отметить:» безлико).
+    Возвращает ``(текст, клавиатура)``. Текст — список всех привычек на сегодня
+    со статусами (``✅`` выполнено, ``◐`` частично, ``⏭`` пропущено, ``•`` не
+    отмечено); клавиатура — единая, по одному блоку на незакрытую привычку
+    (кнопка-привычка + действия). Перерисовывается после каждой отметки.
     """
     user = await _user_row(user_id)
     tz_name = user["timezone"] if user else "Asia/Krasnoyarsk"
     today = local_now(tz_name).date().isoformat()
 
     checklist = await habits.today_checklist(user_id)
-    pending = [
-        item
-        for item in checklist
-        if not habits.is_completed(item, item.get("log"))
-        and not (item.get("log") and item["log"]["status"] == "skipped")
-    ]
     spent = await _today_spending(user_id, tz_name)
 
     lines = ["🌙 <b>Вечерний чек-ин</b>", ""]
+    pending: list[dict] = []
+    if checklist:
+        for item in checklist:
+            log = item.get("log") or {}
+            is_counter = item["habit_type"] == habits.COUNTER
+            value = int(log.get("value") or 0)
+            target = int(item.get("target_value") or 1)
+            done = habits.is_completed(item, item.get("log"))
+            skipped = log.get("status") == habits.STATUS_SKIPPED
+            if done:
+                mark = "✅"
+            elif skipped:
+                mark = "⏭"
+            elif is_counter and value > 0:
+                mark = "◐"
+            else:
+                mark = "•"
+            progress = f" {value}/{target}" if is_counter else ""
+            lines.append(f"{mark} {item['icon']} {item['title']}{progress}")
+            if not done and not skipped:
+                pending.append(item)
+    else:
+        lines.append("— Привычек на сегодня нет.")
+    lines.append("")
     if pending:
-        lines.append("Осталось закрыть:")
-        for item in pending:
-            lines.append(f"• {item['icon']} {item['title']}")
+        lines.append(f"Осталось закрыть: <b>{len(pending)}</b>")
     else:
         lines.append("🎉 Все привычки на сегодня закрыты!")
     lines.append("")
     lines.append(f"💸 Потрачено за сегодня: <b>{finance.format_money(spent)}</b>")
 
-    actions: list[tuple[str, InlineKeyboardMarkup]] = []
-    for item in pending:
-        label = f"{item['icon']} <b>{item['title']}</b> — отметить:"
-        actions.append(
-            (
-                label,
-                keyboards.habit_actions(
-                    item["id"], today, item["habit_type"] == habits.COUNTER
-                ),
-            )
-        )
-    return "\n".join(lines), actions
+    return "\n".join(lines), keyboards.evening_checkin_keyboard(pending, today)
 
 
 def format_limit_alert(alert: dict, threshold: int) -> str:

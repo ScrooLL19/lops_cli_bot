@@ -39,24 +39,51 @@ class ParsedTransaction:
     type: str
     amount_cents: int
     comment: str = ""
+    # Тип задан явно (знак +/− или слово-маркер), а не выбран по умолчанию.
+    type_explicit: bool = False
 
 
-_AMOUNT_RE = re.compile(
-    r"^(?P<sign>[+-])?\s*(?P<amount>\d[\d\s_]*(?:[.,]\d{1,2})?)\s*(?P<comment>.*)$"
+# Сумма может стоять в любом месте строки: «350 кофе» и «кофе 350» равнозначны.
+_AMOUNT_RE = re.compile(r"(?P<sign>[+-])?\s*(?P<amount>\d[\d\s_]*(?:[.,]\d{1,2})?)")
+
+# Слова-маркеры для определения типа, когда нет явного знака +/−.
+_INCOME_WORDS = (
+    "зарплат", "аванс", "приход", "доход", "получил", "поступлен",
+    "вернул", "кэшбэк", "кешбэк", "дивиденд", "процент", "выигр", "перевели",
+)
+_EXPENSE_WORDS = (
+    "купил", "потратил", "оплатил", "заплатил", "расход", "трат", "списал", "перевёл",
 )
 
 
+def _detect_type(sign: str | None, comment: str) -> tuple[str, bool]:
+    """Вернуть (тип, был ли тип задан явно: знак +/− или слово-маркер)."""
+    if sign == "+":
+        return INCOME, True
+    if sign == "-":
+        return EXPENSE, True
+    low = normalize_comment(comment)
+    if any(word in low for word in _INCOME_WORDS):
+        return INCOME, True
+    if any(word in low for word in _EXPENSE_WORDS):
+        return EXPENSE, True
+    return EXPENSE, False
+
+
 def parse_transaction(text: str) -> ParsedTransaction | None:
-    """Разобрать строку вида '350 кофе' / '+50000 аванс'. Возвращает None при неудаче."""
+    """Разобрать строку с суммой в любом месте: «350 кофе» / «кофе 350» / «+50000 аванс».
+
+    Тип определяется знаком (+/−), затем словами-маркерами; при отсутствии обоих
+    считается расходом (``type_explicit=False``). Возвращает None, если суммы нет.
+    """
     text = (text or "").strip()
     if not text:
         return None
 
-    match = _AMOUNT_RE.match(text)
+    match = _AMOUNT_RE.search(text)
     if not match:
         return None
 
-    sign = match.group("sign")
     raw_amount = match.group("amount").replace(" ", "").replace("_", "").replace(",", ".")
     try:
         amount = Decimal(raw_amount)
@@ -66,9 +93,12 @@ def parse_transaction(text: str) -> ParsedTransaction | None:
         return None
 
     cents = int((amount * 100).to_integral_value(rounding=ROUND_HALF_UP))
-    tx_type = INCOME if sign == "+" else EXPENSE
-    comment = match.group("comment").strip()
-    return ParsedTransaction(type=tx_type, amount_cents=cents, comment=comment)
+    # Комментарий — всё, что осталось вне найденной суммы (и её знака).
+    comment = " ".join((text[: match.start()] + " " + text[match.end():]).split())
+    tx_type, explicit = _detect_type(match.group("sign"), comment)
+    return ParsedTransaction(
+        type=tx_type, amount_cents=cents, comment=comment, type_explicit=explicit
+    )
 
 
 def format_money(cents: int) -> str:

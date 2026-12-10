@@ -1882,7 +1882,12 @@ async function init() {
 }
 
 function maybeOnboard() {
-  try { if (localStorage.getItem("lops_onboarded")) return; } catch (_) { return; }
+  try {
+    if (localStorage.getItem("lops_onboarded")) return;
+    // Флаг ставим сразу при показе: закрытие шторки крестиком/фоном тоже
+    // считается «показали один раз» и не должно повторять онбординг.
+    localStorage.setItem("lops_onboarded", "1");
+  } catch (_) { return; }
   $("#sheet-title").textContent = "Добро пожаловать в LOPS 👋";
   $("#sheet-content").innerHTML = `
     <div class="col">
@@ -1897,7 +1902,6 @@ function maybeOnboard() {
     </div>`;
   $("#sheet").classList.remove("hidden");
   const finishOnboard = () => {
-    try { localStorage.setItem("lops_onboarded", "1"); } catch (_) {}
     $("#sheet").classList.add("hidden");
   };
   $("#onb-ok").addEventListener("click", finishOnboard);

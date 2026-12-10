@@ -219,16 +219,25 @@ async def _category_from_history(user_id: int, comment: str, type: str) -> int |
 
 
 async def resolve_category(user_id: int, comment: str, type: str) -> int | None:
-    """Определить категорию: ключевые слова → история комментария → системный fallback."""
+    """Определить категорию: ключевые слова → история комментария → системный fallback.
+
+    Ключевые слова матчатся по вхождению в комментарий; при нескольких совпадениях
+    выбирается самое длинное (самое специфичное) ключевое слово, а не первая
+    подходящая категория — так «бензин» попадёт в «Авто», а не в «Продукты».
+    """
     categories = await get_categories(user_id, type=type)
     text = normalize_comment(comment)
     if text:
-        # 1. Ключевые слова категорий
+        # 1. Ключевые слова категорий: побеждает самое длинное совпадение.
+        best_id: int | None = None
+        best_len = 0
         for category in categories:
             for keyword in (category["keywords"] or "").split(","):
                 keyword = keyword.strip().lower()
-                if keyword and keyword in text:
-                    return int(category["id"])
+                if keyword and keyword in text and len(keyword) > best_len:
+                    best_len, best_id = len(keyword), int(category["id"])
+        if best_id is not None:
+            return best_id
         # 2. История: самая частая категория для этого комментария
         history_id = await _category_from_history(user_id, text, type)
         if history_id is not None:

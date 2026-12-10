@@ -81,3 +81,38 @@ async def test_today_text_returns_string(db) -> None:
     text = await _today_text(1)
     assert isinstance(text, str)
     assert text
+
+
+async def _category_name(user_id: int, category_id: int | None) -> str | None:
+    if category_id is None:
+        return None
+    cat = await finance.get_category(user_id, category_id)
+    return cat["name"] if cat else None
+
+
+async def test_resolve_category_matches_keywords(db) -> None:
+    await database.get_db().ensure_user(1, "tester", timezone_name="UTC")
+    cases = {
+        "заправка на азс": "Авто",
+        "кофейня у дома": "Кофе",
+        "аптека рядом": "Аптека",
+        "отпуск в турции": "Путешествия",
+    }
+    for comment, expected in cases.items():
+        cat_id = await finance.resolve_category(1, comment, finance.EXPENSE)
+        assert await _category_name(1, cat_id) == expected, comment
+
+
+async def test_resolve_category_prefers_longest_keyword(db) -> None:
+    """Самое длинное совпадение побеждает: «театр/кино» в «кинотеатр» > «дом» в «домашний»."""
+    await database.get_db().ensure_user(1, "tester", timezone_name="UTC")
+    cat_id = await finance.resolve_category(1, "домашний кинотеатр", finance.EXPENSE)
+    assert await _category_name(1, cat_id) == "Развлечения"
+
+
+async def test_resolve_category_falls_back_to_default(db) -> None:
+    await database.get_db().ensure_user(1, "tester", timezone_name="UTC")
+    expense_id = await finance.resolve_category(1, "qwerty zxcv", finance.EXPENSE)
+    assert await _category_name(1, expense_id) == "Прочее"
+    income_id = await finance.resolve_category(1, "qwerty zxcv", finance.INCOME)
+    assert await _category_name(1, income_id) == "Прочий доход"

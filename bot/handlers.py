@@ -7,10 +7,9 @@ import json
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKeyboardRemove
 
-from core import access, runtime
-from core.config import get_settings
+from core import access
 from core.database import get_db
 from core.logging import get_logger
 from modules import finance, habits, media_stub, nutrition
@@ -18,7 +17,6 @@ from bot import keyboards, notifications
 
 logger = get_logger(__name__)
 router = Router()
-settings = get_settings()
 
 HELP_TEXT = (
     "👋 <b>LOPS — пульт управления рутиной</b>\n\n"
@@ -160,12 +158,8 @@ async def cmd_start(message: Message) -> None:
         await message.answer("⛔ Доступ ограничен.")
         return
     await _ensure_user(message)
-    # Актуальный адрес Mini App: из .env или динамический (cloudflared Quick Tunnel).
-    webapp_url = runtime.get_webapp_url(settings.webapp_url)
-    await message.answer(
-        HELP_TEXT,
-        reply_markup=keyboards.dashboard_reply_keyboard(webapp_url),
-    )
+    # Снимаем возможную «залипшую» reply-клавиатуру у существующих пользователей.
+    await message.answer(HELP_TEXT, reply_markup=ReplyKeyboardRemove())
     await message.answer("Разделы:", reply_markup=keyboards.start_keyboard())
     templates_kb = await _templates_kb(message.from_user.id)
     if templates_kb is not None:

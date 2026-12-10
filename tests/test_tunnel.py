@@ -51,7 +51,8 @@ def test_regex_matches_random_slug() -> None:
 def test_build_command_quick_tunnel() -> None:
     tunnel = QuickTunnel(_settings())
     cmd = tunnel.build_command(Path("/opt/cloudflared"))
-    assert cmd[0] == "/opt/cloudflared"
+    # Сравнение через Path — кроссплатформенно (на Windows разделители другие).
+    assert Path(cmd[0]) == Path("/opt/cloudflared")
     assert cmd[1] == "tunnel"
     assert "--url" in cmd
     assert "http://127.0.0.1:8080" in cmd

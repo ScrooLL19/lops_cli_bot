@@ -23,6 +23,7 @@ DAILY = "daily"
 WEEKLY_TARGET = "weekly_target"
 
 STATUS_DONE = "done"
+STATUS_PROGRESS = "progress"
 STATUS_SKIPPED = "skipped"
 STATUS_FROZEN = "frozen"
 STATUS_RELAPSE = "relapse"
@@ -211,6 +212,9 @@ async def log_habit(
     existing = await get_log(habit_id, log_date)
     if value is None:
         value = int(existing["value"]) if existing else 0
+    # Для счётчика «выполнено» доводит значение до цели (кнопка «✓» = завершить).
+    if habit["habit_type"] == COUNTER and status == STATUS_DONE:
+        value = max(value, int(habit["target_value"] or 1))
 
     if existing:
         await db.execute(
@@ -226,10 +230,19 @@ async def log_habit(
     return updated
 
 
+def is_completed(habit: dict, log: dict | None) -> bool:
+    """Выполнена ли привычка в этот день (для счётчика — ``value ≥ target``)."""
+    if not log:
+        return False
+    if habit["habit_type"] == COUNTER:
+        return int(log.get("value") or 0) >= int(habit["target_value"] or 1)
+    return log.get("status") in (STATUS_DONE, STATUS_FROZEN)
+
+
 async def increment_habit(
     user_id: int, habit_id: int, step: int | None = None, log_date: str | None = None
 ) -> dict:
-    """Увеличить значение counter-привычки; при достижении цели статус = done."""
+    """Увеличить значение counter-привычки; ``done`` — только при достижении цели."""
     habit = await get_habit(user_id, habit_id)
     if habit is None:
         raise ValueError("Привычка не найдена")
@@ -238,8 +251,9 @@ async def increment_habit(
     current = int(existing["value"]) if existing else 0
     increment = step if step is not None else int(habit["step_value"] or 1)
     new_value = current + increment
-    # Для counter фиксируем прогресс; достижение цели фиксирует статус done.
-    return await log_habit(user_id, habit_id, log_date, STATUS_DONE, value=new_value)
+    target = int(habit["target_value"] or 1)
+    status = STATUS_DONE if new_value >= target else STATUS_PROGRESS
+    return await log_habit(user_id, habit_id, log_date, status, value=new_value)
 
 
 async def local_date_str(user_id: int) -> str:
@@ -251,12 +265,14 @@ async def local_date_str(user_id: int) -> str:
 
 
 async def compute_streak(user_id: int, habit: dict) -> int:
-    """Подсчёт непрерывной серии выполнения."""
+    """Подсчёт непрерывной серии (для счётчика — по достижению цели)."""
     db = get_db()
     rows = await db.fetchall(
-        "SELECT log_date, status FROM habit_logs WHERE habit_id = ?", (habit["id"],)
+        "SELECT log_date, status, value FROM habit_logs WHERE habit_id = ?", (habit["id"],)
     )
-    logs = {row["log_date"]: row["status"] for row in rows}
+    logs = {
+        row["log_date"]: {"status": row["status"], "value": row["value"]} for row in rows
+    }
     tz_name = await _user_tz(user_id)
     today = local_date(tz_name)
 
@@ -264,7 +280,8 @@ async def compute_streak(user_id: int, habit: dict) -> int:
         streak = 0
         day = today
         for _ in range(365 * 5):
-            if logs.get(day.isoformat()) == STATUS_RELAPSE:
+            log = logs.get(day.isoformat())
+            if log and log["status"] == STATUS_RELAPSE:
                 break
             streak += 1
             day -= timedelta(days=1)
@@ -274,8 +291,8 @@ async def compute_streak(user_id: int, habit: dict) -> int:
         target = int(habit["schedule_value"] or 1)
         # Считаем выполненные дни по неделям из уже загруженных логов (без N+1 запросов).
         week_done: dict[date, int] = {}
-        for day_str, status in logs.items():
-            if status not in (STATUS_DONE, STATUS_FROZEN):
+        for day_str, log in logs.items():
+            if not is_completed(habit, log):
                 continue
             try:
                 logged = date.fromisoformat(day_str)
@@ -298,12 +315,11 @@ async def compute_streak(user_id: int, habit: dict) -> int:
 
     streak = 0
     day = today
-    if is_scheduled_on(habit, day) and logs.get(day.isoformat()) not in (STATUS_DONE, STATUS_FROZEN):
+    if is_scheduled_on(habit, day) and not is_completed(habit, logs.get(day.isoformat())):
         day -= timedelta(days=1)  # сегодня ещё не отмечено — не разрываем серию
     for _ in range(365 * 2):
         if is_scheduled_on(habit, day):
-            status = logs.get(day.isoformat())
-            if status in (STATUS_DONE, STATUS_FROZEN):
+            if is_completed(habit, logs.get(day.isoformat())):
                 streak += 1
             else:
                 break
@@ -338,9 +354,13 @@ async def month_calendar(user_id: int, month: str | None = None) -> dict:
                 "title": habit["title"],
                 "icon": habit["icon"],
                 "habit_type": habit["habit_type"],
+                "target_value": habit["target_value"],
                 "schedule_type": habit["schedule_type"],
                 "schedule_value": habit["schedule_value"],
-                "logs": {row["log_date"]: row["status"] for row in rows},
+                "logs": {
+                    row["log_date"]: {"status": row["status"], "value": row["value"]}
+                    for row in rows
+                },
             }
         )
     return {"year": year, "month": mon, "days": end.day, "habits": result}
@@ -364,7 +384,9 @@ async def heatmap(user_id: int, habit_id: int, month: str | None = None) -> dict
         "SELECT log_date, status, value FROM habit_logs WHERE habit_id = ? AND log_date >= ? AND log_date <= ?",
         (habit_id, start.isoformat(), end.isoformat()),
     )
-    logs = {row["log_date"]: row["status"] for row in rows}
+    logs = {
+        row["log_date"]: {"status": row["status"], "value": row["value"]} for row in rows
+    }
 
     cells = []
     scheduled = 0
@@ -377,10 +399,18 @@ async def heatmap(user_id: int, habit_id: int, month: str | None = None) -> dict
         if day > now.date():
             break
         scheduled += 1
-        status = logs.get(day.isoformat())
-        if status in (STATUS_DONE, STATUS_FROZEN):
+        log = logs.get(day.isoformat())
+        completed = is_completed(habit, log)
+        if completed:
             done += 1
-        cells.append({"date": day.isoformat(), "status": status})
+        cells.append(
+            {
+                "date": day.isoformat(),
+                "status": (log or {}).get("status"),
+                "value": (log or {}).get("value"),
+                "done": completed,
+            }
+        )
         day += timedelta(days=1)
 
     return {
@@ -388,6 +418,8 @@ async def heatmap(user_id: int, habit_id: int, month: str | None = None) -> dict
         "scheduled": scheduled,
         "done": done,
         "percent": round(done / scheduled * 100) if scheduled else 0,
+        "habit_type": habit["habit_type"],
+        "target": int(habit["target_value"] or 1),
     }
 
 

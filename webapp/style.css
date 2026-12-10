@@ -235,6 +235,7 @@ button.danger { color: var(--danger); }
   color: var(--muted);
 }
 .cal-cell.done { background: rgba(63,185,80,.25); border-color: var(--success); color: var(--success); }
+.cal-cell.partial { border-color: var(--success); color: var(--success); }
 .cal-cell.skipped { background: rgba(139,148,158,.15); }
 .cal-cell.frozen { background: rgba(47,129,247,.25); border-color: var(--accent); color: var(--accent-2); }
 .cal-cell.relapse, .cal-cell.missed { background: rgba(248,81,73,.2); border-color: var(--danger); color: var(--danger); }

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d1117">
   <title>LOPS — Life Ops</title>
-  <link rel="stylesheet" href="/static/style.css?v=44">
+  <link rel="stylesheet" href="/static/style.css?v=45">
   <!-- telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и
        подключается в конце body перед app.js: telegram.org может быть
        недоступен у клиента, локальная копия грузится с нашего домена. -->
@@ -89,18 +89,18 @@
 
       <!-- Вкладка: Привычки (единый адаптивный список) -->
       <section id="tab-habits" class="tab hidden">
-        <div class="card">
-          <div id="habits-list"></div>
-        </div>
-        <!-- Панель месяца и «＋» — внизу, над таббаром (под большой палец) -->
-        <div class="habits-bar">
+        <!-- Шапка вкладки: переключатель месяца справа, липнет под глобальной шапкой -->
+        <div class="habits-head">
           <div class="cal-nav">
             <button type="button" class="mini" data-calprev aria-label="Предыдущий месяц">‹</button>
             <b id="habits-month"></b>
             <button type="button" class="mini" data-calnext aria-label="Следующий месяц">›</button>
           </div>
-          <button id="add-habit-btn" aria-label="Добавить привычку">＋</button>
         </div>
+        <div class="card">
+          <div id="habits-list"></div>
+        </div>
+        <button id="add-habit-btn" aria-label="Добавить привычку">＋</button>
       </section>
 
       <!-- Вкладка: Питание -->
@@ -220,6 +220,6 @@
   </div>
 
   <script src="/static/telegram-web-app.js"></script>
-  <script src="/static/app.js?v=44"></script>
+  <script src="/static/app.js?v=45"></script>
 </body>
 </html>

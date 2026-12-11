@@ -522,15 +522,26 @@ button.danger { color: var(--danger); }
 .hgrid-cell .hv { font-family: var(--mono); font-weight: 700; color: #e6edf3; }
 .habit-total { margin-top: 8px; font-size: 12px; color: var(--muted); }
 
-/* Липкая шапка месяца в разделе «Привычки» (видна при скролле списка) */
-#tab-habits .card-head {
-  position: sticky;
-  top: calc(48px + env(safe-area-inset-top));
-  z-index: 5;
-  background: var(--panel);
-  padding: 2px 0 8px;
-  margin: -2px 0 0;
+/* Панель раздела «Привычки»: месяц + «＋» — внизу над таббаром (под большой палец) */
+.habits-bar {
+  position: fixed;
+  left: 8px; right: 8px;
+  bottom: calc(76px + env(safe-area-inset-bottom));
+  max-width: 544px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(22, 27, 34, .96);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .4);
+  z-index: 25;
 }
+#tab-habits { padding-bottom: 48px; }
 
 /* Кнопка «Добавить привычку» в липкой шапке (слева — месяц, справа — «＋») */
 #add-habit-btn {

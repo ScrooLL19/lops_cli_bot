@@ -68,7 +68,7 @@ class HabitIn(BaseModel):
     icon: str = ""
     habit_type: Literal["boolean", "counter", "avoid"] = "boolean"
     target_value: int = 1
-    step_value: int = 1
+    step_value: int = 10
     min_value: int = 0
     unit: str = ""
     schedule_type: Literal["daily", "weekly_target"] = "daily"

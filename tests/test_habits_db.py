@@ -197,3 +197,28 @@ async def test_avoid_streak_zero_on_today_relapse(db) -> None:
     await habits.log_habit(1, habit_id, local_date("UTC").isoformat(), habits.STATUS_RELAPSE)
     habit = await habits.get_habit(1, habit_id)
     assert await habits.compute_streak(1, habit) == 0
+
+
+async def test_avoid_today_done_counts(db) -> None:
+    """Отметка «продержался сегодня» (done) засчитывается в серию."""
+    habit_id = await _make_avoid(created_days_ago=0)
+    await habits.log_habit(1, habit_id, local_date("UTC").isoformat(), habits.STATUS_DONE)
+    habit = await habits.get_habit(1, habit_id)
+    assert await habits.compute_streak(1, habit) == 1
+
+
+async def test_avoid_today_done_adds_to_clean_days(db) -> None:
+    habit_id = await _make_avoid(created_days_ago=10)
+    await habits.log_habit(1, habit_id, local_date("UTC").isoformat(), habits.STATUS_DONE)
+    habit = await habits.get_habit(1, habit_id)
+    # 10 чистых дней до сегодня + сегодняшняя отметка.
+    assert await habits.compute_streak(1, habit) == 11
+
+
+async def test_counter_default_step_is_ten(db) -> None:
+    await database.get_db().ensure_user(1, "tester", timezone_name="UTC")
+    habit_id = await habits.create_habit(
+        1, "Тренировка", habit_type=habits.COUNTER, target_value=60, unit="мин"
+    )
+    habit = await habits.get_habit(1, habit_id)
+    assert int(habit["step_value"]) == 10

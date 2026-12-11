@@ -10,7 +10,7 @@ import uvicorn
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.types import ErrorEvent
+from aiogram.types import ErrorEvent, ReplyKeyboardRemove
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -124,7 +124,8 @@ async def _notify_startup(bot: Bot, webapp_url: str) -> None:
         header += f'\n📊 Mini App: <a href="{webapp_url}">открыть</a>'
 
     async def _send_header() -> None:
-        await bot.send_message(admin_id, header)
+        # Снимаем возможную «залипшую» reply-клавиатуру у администратора.
+        await bot.send_message(admin_id, header, reply_markup=ReplyKeyboardRemove())
 
     async def _send_help() -> None:
         # Приветствие и справка — тот же текст, что и по команде /help.

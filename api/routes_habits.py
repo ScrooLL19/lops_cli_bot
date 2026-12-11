@@ -23,11 +23,21 @@ async def list_habits(user: TelegramUser = Depends(get_current_user)) -> list[di
     result = []
     for habit in await habits.get_habits(user.id, kinds=(habits.KIND_HABIT,)):
         habit["streak"] = await habits.compute_streak(user.id, habit)
+        habit["spare"] = await habits.spare_status(user.id, habit)
         progress = await habits.weekly_progress(user.id, habit)
         if progress is not None:
             habit["week_done"], habit["week_target"] = progress
         result.append(habit)
     return result
+
+
+@router.get("/habits/{habit_id}/spares")
+async def habit_spares(habit_id: int, user: TelegramUser = Depends(get_current_user)) -> dict:
+    """Запасные дни привычки: заработано/доступно/прогресс до следующего."""
+    habit = await habits.get_habit(user.id, habit_id)
+    if habit is None:
+        raise HTTPException(status_code=404, detail="Привычка не найдена")
+    return await habits.spare_status(user.id, habit)
 
 
 @router.get("/habits/templates")

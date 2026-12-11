@@ -67,6 +67,7 @@ class HabitIn(BaseModel):
     title: str
     icon: str = ""
     kind: Literal["habit", "recurring_task", "task"] = "habit"
+    auto_freeze: int = 0
     habit_type: Literal["boolean", "counter", "avoid"] = "boolean"
     target_value: int = 1
     step_value: int = 10
@@ -82,6 +83,7 @@ class HabitUpdate(BaseModel):
     title: str | None = None
     icon: str | None = None
     kind: Literal["habit", "recurring_task", "task"] | None = None
+    auto_freeze: int | None = None
     habit_type: Literal["boolean", "counter", "avoid"] | None = None
     target_value: int | None = None
     step_value: int | None = None

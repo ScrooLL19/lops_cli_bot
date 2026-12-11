@@ -99,6 +99,15 @@ async def _check_budget_alerts(bot: Bot, user_id: int, local_dt: datetime) -> No
     await notifications.dispatch_alerts(user_id, month, _send)
 
 
+async def _reconcile_spares(user_id: int, period: str) -> None:
+    """Раз в день авто-замораживаем пропущенные дни за счёт запасных (auto_freeze)."""
+    if not await get_db().mark_notified(user_id, "spare_reconcile", period):
+        return
+    for habit in await habits.get_habits(user_id, kinds=(habits.KIND_HABIT,)):
+        if int(habit.get("auto_freeze") or 0):
+            await habits.reconcile_spares(user_id, habit)
+
+
 async def _backup(bot: Bot, period: str) -> None:
     """Ночной бэкап БД в Telegram (админу)."""
     admin_id = settings.admin_id
@@ -131,6 +140,7 @@ async def tick(bot: Bot) -> None:
         # Окно тишины — от вечернего чек-ина до утреннего (через полночь).
         quiet = in_quiet_hours(hhmm, evening_time, morning_time)
         try:
+            await _reconcile_spares(user_id, period)
             if hhmm == morning_time:
                 await _send_morning(bot, user_id, period)
             if hhmm == evening_time:

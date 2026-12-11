@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS habits (
     part_of_day    TEXT NOT NULL DEFAULT 'anytime',
     is_archived    INTEGER NOT NULL DEFAULT 0,
     created_at     TEXT NOT NULL DEFAULT '',
+    auto_freeze    INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (user_id) REFERENCES users(user_id)
 );
 
@@ -83,6 +84,7 @@ CREATE TABLE IF NOT EXISTS habit_logs (
     value    INTEGER NOT NULL DEFAULT 0,
     status   TEXT NOT NULL DEFAULT 'done',
     note     TEXT NOT NULL DEFAULT '',
+    auto     INTEGER NOT NULL DEFAULT 0,
     UNIQUE (habit_id, log_date),
     FOREIGN KEY (habit_id) REFERENCES habits(id)
 );

@@ -108,7 +108,7 @@ async def create_habit(
     icon: str = "",
     habit_type: str = BOOLEAN,
     target_value: int = 1,
-    step_value: int = 1,
+    step_value: int = 10,
     min_value: int = 0,
     unit: str = "",
     schedule_type: str = DAILY,
@@ -316,8 +316,8 @@ async def compute_streak(user_id: int, habit: dict) -> int:
     today = local_date(tz_name)
 
     if habit["habit_type"] == AVOID:
-        # Серия — полные «чистые» дни с момента создания (или последнего срыва).
-        # Считаем от вчера назад до даты создания; сегодняшний день ещё не закрыт.
+        # Серия — «чистые» дни с момента создания (или последнего срыва).
+        # Сегодня засчитываем, если отмечено «продержался» (done/frozen); срыв — сброс.
         start = _habit_created_date(habit, tz_name)
         if start is None:
             return 0
@@ -325,6 +325,8 @@ async def compute_streak(user_id: int, habit: dict) -> int:
         if today_log and today_log["status"] == STATUS_RELAPSE:
             return 0
         streak = 0
+        if today_log and today_log["status"] in (STATUS_DONE, STATUS_FROZEN):
+            streak += 1  # «продержался сегодня» засчитан
         day = today - timedelta(days=1)
         for _ in range(365 * 5):
             if day < start:

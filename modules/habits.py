@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from datetime import date, datetime, timedelta
 
-from core.database import get_db
+from core.database import get_db, utcnow_iso
 from core.logging import get_logger
 from core.timeutil import get_tz, local_date, local_now
 
@@ -124,8 +124,8 @@ async def create_habit(
         """
         INSERT INTO habits (user_id, title, icon, habit_type, target_value, step_value,
                             min_value, unit, schedule_type, schedule_value, remind_times,
-                            part_of_day)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            part_of_day, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             user_id,
@@ -140,6 +140,7 @@ async def create_habit(
             json.dumps(schedule_value),
             json.dumps(remind_times or []),
             part_of_day,
+            utcnow_iso(),
         ),
     )
 
@@ -290,6 +291,18 @@ async def local_date_str(user_id: int) -> str:
 # --------------------------- Серии (streak) ---------------------------
 
 
+def _habit_created_date(habit: dict, tz_name: str) -> date | None:
+    """Локальная дата создания привычки (якорь серии). ``None``, если неизвестна."""
+    raw = habit.get("created_at")
+    if not raw:
+        return None
+    try:
+        moment = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return local_date(tz_name, moment)
+
+
 async def compute_streak(user_id: int, habit: dict) -> int:
     """Подсчёт непрерывной серии (для счётчика — по достижению цели)."""
     db = get_db()
@@ -303,9 +316,19 @@ async def compute_streak(user_id: int, habit: dict) -> int:
     today = local_date(tz_name)
 
     if habit["habit_type"] == AVOID:
+        # Серия — полные «чистые» дни с момента создания (или последнего срыва).
+        # Считаем от вчера назад до даты создания; сегодняшний день ещё не закрыт.
+        start = _habit_created_date(habit, tz_name)
+        if start is None:
+            return 0
+        today_log = logs.get(today.isoformat())
+        if today_log and today_log["status"] == STATUS_RELAPSE:
+            return 0
         streak = 0
-        day = today
+        day = today - timedelta(days=1)
         for _ in range(365 * 5):
+            if day < start:
+                break
             log = logs.get(day.isoformat())
             if log and log["status"] == STATUS_RELAPSE:
                 break

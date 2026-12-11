@@ -14,7 +14,7 @@ from core.logging import get_logger
 
 logger = get_logger(__name__)
 
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 
 
 def utcnow_iso() -> str:
@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS habits (
     remind_times   TEXT NOT NULL DEFAULT '[]',
     part_of_day    TEXT NOT NULL DEFAULT 'anytime',
     is_archived    INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (user_id) REFERENCES users(user_id)
 );
 
@@ -320,6 +321,16 @@ async def _migrate_add_part_of_day(db: "Database") -> None:
     )
 
 
+async def _migrate_add_habit_created_at(db: "Database") -> None:
+    """v5: у привычек появляется дата создания (якорь для серии негативных). Идемпотентно."""
+    cols = await db.fetchall("PRAGMA table_info(habits)")
+    if any(col["name"] == "created_at" for col in cols):
+        return
+    await db.execute("ALTER TABLE habits ADD COLUMN created_at TEXT NOT NULL DEFAULT ''")
+    # Существующим привычкам ставим текущий момент (реальная дата создания не хранилась).
+    await db.execute("UPDATE habits SET created_at = ? WHERE created_at = ''", (utcnow_iso(),))
+
+
 async def _migrate_seed_categories(db: "Database") -> None:
     """v4: дополнить набор категорий у существующих пользователей (по имени+типу).
 
@@ -434,6 +445,7 @@ class Database:
             2: _migrate_drop_routines,
             3: _migrate_add_part_of_day,
             4: _migrate_seed_categories,
+            5: _migrate_add_habit_created_at,
         }
         for target in range(version + 1, CURRENT_SCHEMA_VERSION + 1):
             migration = migrations.get(target)

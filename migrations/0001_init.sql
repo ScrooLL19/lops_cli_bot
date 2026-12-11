@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS habits (
     remind_times   TEXT NOT NULL DEFAULT '[]',
     part_of_day    TEXT NOT NULL DEFAULT 'anytime',
     is_archived    INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (user_id) REFERENCES users(user_id)
 );
 

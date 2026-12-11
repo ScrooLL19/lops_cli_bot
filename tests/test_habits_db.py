@@ -7,12 +7,14 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from core import database
 from core.database import Database
+from core.timeutil import local_date
 from modules import habits
 
 
@@ -150,3 +152,48 @@ async def test_clear_log_missing_habit_raises(db) -> None:
     await database.get_db().ensure_user(1, "tester", timezone_name="UTC")
     with pytest.raises(ValueError):
         await habits.clear_log(1, 9999, "2024-01-01")
+
+
+async def _make_avoid(user_id: int = 1, created_days_ago: int = 0) -> int:
+    await database.get_db().ensure_user(user_id, "tester", timezone_name="UTC")
+    habit_id = await habits.create_habit(user_id, "Без сахара", habit_type=habits.AVOID)
+    created = (local_date("UTC") - timedelta(days=created_days_ago)).isoformat()
+    await database.get_db().execute(
+        "UPDATE habits SET created_at = ? WHERE id = ?", (created, habit_id)
+    )
+    return habit_id
+
+
+async def test_create_habit_sets_created_at(db) -> None:
+    habit_id = await _make_avoid()
+    habit = await habits.get_habit(1, habit_id)
+    assert habit["created_at"]
+
+
+async def test_avoid_new_habit_streak_is_zero(db) -> None:
+    """Новая негативная привычка (создана сегодня) — серия 0, а не 1825."""
+    habit_id = await _make_avoid(created_days_ago=0)
+    habit = await habits.get_habit(1, habit_id)
+    assert await habits.compute_streak(1, habit) == 0
+
+
+async def test_avoid_streak_counts_clean_days_since_creation(db) -> None:
+    habit_id = await _make_avoid(created_days_ago=10)
+    habit = await habits.get_habit(1, habit_id)
+    assert await habits.compute_streak(1, habit) == 10
+
+
+async def test_avoid_streak_resets_on_relapse(db) -> None:
+    habit_id = await _make_avoid(created_days_ago=10)
+    relapse_day = (local_date("UTC") - timedelta(days=3)).isoformat()
+    await habits.log_habit(1, habit_id, relapse_day, habits.STATUS_RELAPSE)
+    habit = await habits.get_habit(1, habit_id)
+    # Чистые дни: вчера и позавчера (срыв был 3 дня назад) → 2.
+    assert await habits.compute_streak(1, habit) == 2
+
+
+async def test_avoid_streak_zero_on_today_relapse(db) -> None:
+    habit_id = await _make_avoid(created_days_ago=10)
+    await habits.log_habit(1, habit_id, local_date("UTC").isoformat(), habits.STATUS_RELAPSE)
+    habit = await habits.get_habit(1, habit_id)
+    assert await habits.compute_streak(1, habit) == 0

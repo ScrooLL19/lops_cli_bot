@@ -66,13 +66,14 @@ class TemplateIn(BaseModel):
 class HabitIn(BaseModel):
     title: str
     icon: str = ""
+    kind: Literal["habit", "recurring_task", "task"] = "habit"
     habit_type: Literal["boolean", "counter", "avoid"] = "boolean"
     target_value: int = 1
     step_value: int = 10
     min_value: int = 0
     unit: str = ""
-    schedule_type: Literal["daily", "weekly_target"] = "daily"
-    schedule_value: list[int] | int = Field(default_factory=lambda: list(range(7)))
+    schedule_type: Literal["daily", "weekly_target", "once"] = "daily"
+    schedule_value: list[int] | int | str = Field(default_factory=lambda: list(range(7)))
     remind_times: list[str] = Field(default_factory=list)
     part_of_day: Literal["morning", "evening", "anytime"] = "anytime"
 
@@ -80,13 +81,14 @@ class HabitIn(BaseModel):
 class HabitUpdate(BaseModel):
     title: str | None = None
     icon: str | None = None
+    kind: Literal["habit", "recurring_task", "task"] | None = None
     habit_type: Literal["boolean", "counter", "avoid"] | None = None
     target_value: int | None = None
     step_value: int | None = None
     min_value: int | None = None
     unit: str | None = None
-    schedule_type: Literal["daily", "weekly_target"] | None = None
-    schedule_value: list[int] | int | None = None
+    schedule_type: Literal["daily", "weekly_target", "once"] | None = None
+    schedule_value: list[int] | int | str | None = None
     remind_times: list[str] | None = None
     part_of_day: Literal["morning", "evening", "anytime"] | None = None
     is_archived: int | None = None

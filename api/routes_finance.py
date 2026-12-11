@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date as date_type
+
 from aiogram.types import BufferedInputFile
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -32,14 +34,21 @@ async def _ensure(user: TelegramUser) -> None:
 
 
 @router.get("/today")
-async def today(user: TelegramUser = Depends(get_current_user)) -> dict:
+async def today(
+    date: str | None = None, user: TelegramUser = Depends(get_current_user)
+) -> dict:
     await _ensure(user)
-    nutrition_day = await nutrition.day_summary(user.id)
-    water = await nutrition.water_summary(user.id)
+    today_str = await habits.local_date_str(user.id)
+    selected = date or today_str
+    is_today = selected == today_str
+    nutrition_day = await nutrition.day_summary(user.id, selected)
+    water = await nutrition.water_summary(user.id, selected)
     return {
-        "habits": await habits.today_checklist(user.id),
+        "date": selected,
+        "is_today": is_today,
+        "habits": await habits.checklist_for_date(user.id, date_type.fromisoformat(selected)),
         "budget": await finance.daily_budget(user.id),
-        "spent_today": await finance.today_spending(user.id),
+        "spent_today": await finance.spending_for(user.id, selected),
         "nutrition": {
             "totals": nutrition_day["totals"],
             "targets": nutrition_day["targets"],
@@ -50,8 +59,8 @@ async def today(user: TelegramUser = Depends(get_current_user)) -> dict:
             "target_ml": water["target_ml"],
             "percent": water["percent"],
         },
-        "recurring": await finance.upcoming_recurring(user.id, days=3),
-        "debts": await finance.upcoming_debts(user.id, days=7),
+        "recurring": await finance.upcoming_recurring(user.id, days=3) if is_today else [],
+        "debts": await finance.upcoming_debts(user.id, days=7) if is_today else [],
     }
 
 

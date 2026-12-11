@@ -14,7 +14,7 @@ from core.logging import get_logger
 
 logger = get_logger(__name__)
 
-CURRENT_SCHEMA_VERSION = 5
+CURRENT_SCHEMA_VERSION = 6
 
 
 def utcnow_iso() -> str:
@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS habits (
     user_id        INTEGER NOT NULL,
     title          TEXT NOT NULL,
     icon           TEXT NOT NULL DEFAULT '',
+    kind           TEXT NOT NULL DEFAULT 'habit',
     habit_type     TEXT NOT NULL DEFAULT 'boolean',
     target_value   INTEGER NOT NULL DEFAULT 1,
     step_value     INTEGER NOT NULL DEFAULT 1,
@@ -331,6 +332,14 @@ async def _migrate_add_habit_created_at(db: "Database") -> None:
     await db.execute("UPDATE habits SET created_at = ? WHERE created_at = ''", (utcnow_iso(),))
 
 
+async def _migrate_add_habit_kind(db: "Database") -> None:
+    """v6: тип записи — привычка / периодическая задача / задача. Идемпотентно."""
+    cols = await db.fetchall("PRAGMA table_info(habits)")
+    if any(col["name"] == "kind" for col in cols):
+        return
+    await db.execute("ALTER TABLE habits ADD COLUMN kind TEXT NOT NULL DEFAULT 'habit'")
+
+
 async def _migrate_seed_categories(db: "Database") -> None:
     """v4: дополнить набор категорий у существующих пользователей (по имени+типу).
 
@@ -446,6 +455,7 @@ class Database:
             3: _migrate_add_part_of_day,
             4: _migrate_seed_categories,
             5: _migrate_add_habit_created_at,
+            6: _migrate_add_habit_kind,
         }
         for target in range(version + 1, CURRENT_SCHEMA_VERSION + 1):
             migration = migrations.get(target)

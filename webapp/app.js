@@ -1,7 +1,7 @@
 /* LOPS — фронтенд Mini App (Vanilla JS, SVG-графики, UX-фишки) */
 
 let tg = window.Telegram?.WebApp || null;
-const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null, calMonth: null, templates: [], txLimit: 50 };
+const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null, calMonth: null, templates: [], txLimit: 50, selectedDate: null, dayItems: [] };
 
 // telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и подключается
 // синхронно в index.html — это убирает зависимость от доступности telegram.org.
@@ -445,6 +445,75 @@ function habitCardHTML(habit, calHabit, cal, curHabit, todayKey, isCurrentMonth)
   </div>`;
 }
 
+/* --------------------------- Дневной вид «Сегодня» --------------------------- */
+
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function isoOfDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const KIND_LABELS = { habit: "Привычка", recurring_task: "Периодическая задача", task: "Задача" };
+
+// Выполнена ли запись в свой день (счётчик — по достижению цели).
+function isItemDone(item) {
+  const log = item.log || {};
+  if (item.habit_type === "counter") return Number(log.value || 0) >= Number(item.target_value || 1);
+  return ["done", "frozen"].includes(log.status);
+}
+
+// Лента дней недели, содержащей выбранный день (Пн→Вс).
+function weekStripHTML(selected) {
+  const sel = new Date(`${selected}T00:00:00`);
+  const monday = new Date(sel);
+  monday.setDate(sel.getDate() - ((sel.getDay() + 6) % 7));
+  const tKey = todayISO();
+  let cells = "";
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    const key = isoOfDate(d);
+    const cls = key === tKey ? " is-today" : "";
+    const act = key === selected ? " active" : "";
+    cells += `<button class="wday${cls}${act}" data-day="${key}">
+      <span class="wd-name">${WEEKDAYS_RU[(d.getDay() + 6) % 7]}</span>
+      <span class="wd-num">${d.getDate()}</span>
+    </button>`;
+  }
+  return cells;
+}
+
+// Карточка записи в дневном списке «Сегодня».
+function dayCardHTML(item) {
+  const isCounter = item.habit_type === "counter";
+  const isAvoid = item.habit_type === "avoid";
+  const log = item.log || {};
+  const value = Number(log.value || 0);
+  const target = Number(item.target_value || 1);
+  const isDone = isItemDone(item);
+  const color = habitAvatarColor(item);
+  const tag = KIND_LABELS[item.kind] || "Привычка";
+  const progress = isCounter ? `<span class="tag">${value}/${target}${item.unit ? " " + esc(item.unit) : ""}</span>` : "";
+  const streak = item.streak ? `<span class="tag">${isAvoid ? "🛡" : "🔥"} ${item.streak}</span>` : "";
+  const clock = (Array.isArray(item.remind_times) && item.remind_times.length) ? `<span class="day-clock" title="Напоминания">🕒</span>` : "";
+  const action = isCounter
+    ? `<button class="day-action" data-step="${item.id}" aria-label="Добавить шаг">＋</button>`
+    : `<button class="day-action check${isDone ? " done" : ""}" data-log="${item.id}" data-done="${isDone ? 1 : 0}" aria-label="${isDone ? "Снять" : "Отметить"}">${isDone ? "✓" : ""}</button>`;
+  return `<div class="day-card${isDone ? " done" : ""}">
+    <div class="habit-avatar" style="--av:${color}22;color:${color}">${esc(item.icon || "✅")}</div>
+    <div class="grow">
+      <div class="title">${esc(item.title)}</div>
+      <div class="day-tags"><span class="tag">${tag}</span>${progress}${streak}</div>
+    </div>
+    ${clock}
+    ${action}
+    <button class="icon habit-menu" data-menu="${item.id}" aria-label="Действия">⋮</button>
+  </div>`;
+}
+
 /* --------------------------- Вкладки --------------------------- */
 
 function switchTab(tab) {
@@ -471,11 +540,26 @@ async function loadTab(tab) {
 /* --------------------------- Сегодня --------------------------- */
 
 async function renderToday() {
-  const data = await api("/api/today");
+  const sel = state.selectedDate || todayISO();
+  state.selectedDate = sel;
+  const data = await api(`/api/today?date=${sel}`);
+  const isToday = !!data.is_today;
+  const dayWord = isToday ? "сегодня" : "за " + fmtDayMonth(sel);
+
+  // Лента дней недели (выбор дня; по умолчанию — сегодня).
+  const strip = $("#today-weekstrip");
+  if (strip) {
+    strip.innerHTML = weekStripHTML(sel);
+    $$("#today-weekstrip [data-day]").forEach((btn) => btn.addEventListener("click", () => {
+      state.selectedDate = btn.dataset.day;
+      haptic("light");
+      renderToday();
+    }));
+  }
+
+  // Карточка бюджета: факт выбранного дня против дневного лимита + месяц.
   const b = data.budget;
   const st = data.spent_today || { expense: 0, income: 0, count: 0 };
-
-  // Карточка бюджета: разводим «сегодня» (факт против дневного лимита) и «месяц».
   const dayLimit = b.per_day;
   const daySpent = st.expense;
   const dayLeft = Math.max(dayLimit - daySpent, 0);
@@ -484,14 +568,14 @@ async function renderToday() {
   const monthCls = b.percent >= 100 ? "danger" : b.percent >= 80 ? "warn" : "success";
   $("#today-budget").classList.remove("skeleton");
   $("#today-budget").innerHTML = `
-    <h2>Траты сегодня</h2>
+    <h2>Траты ${dayWord}</h2>
     <div class="big">${fmt(daySpent)}</div>
     <div class="muted">дневной лимит ${fmt(dayLimit)} · остаток ${fmt(dayLeft)}</div>
     <div class="progress ${dayCls}"><span style="width:${dayPct}%"></span></div>
     <div class="muted" style="margin-top:8px">За месяц: ${fmt(b.spent)} из ${fmt(b.budget)} (${b.percent}%)</div>
     <div class="progress ${monthCls}"><span style="width:${Math.min(b.percent, 100)}%"></span></div>`;
 
-  // Карточка питания: КБЖУ за сегодня против нормы + вода (без быстрых действий).
+  // Карточка питания: КБЖУ выбранного дня против нормы + вода.
   const n = data.nutrition || {};
   const t = n.totals || {};
   const tg = n.targets || {};
@@ -501,7 +585,7 @@ async function renderToday() {
   const kcalPct = Math.min(Number((n.percent || {}).calories || 0), 100);
   $("#today-nutrition").classList.remove("skeleton");
   $("#today-nutrition").innerHTML = `
-    <h2>Питание сегодня</h2>
+    <h2>Питание ${dayWord}</h2>
     <div class="row" style="justify-content:space-between">
       <span class="muted">Калории</span>
       <span class="mono">${kcal}${kcalTarget ? " / " + kcalTarget : ""} ккал</span>
@@ -514,44 +598,44 @@ async function renderToday() {
     </div>
     <div class="progress"><span style="width:${Math.min(w.percent, 100)}%"></span></div>`;
 
-  const habits = data.habits || [];
-  const doneCount = habits.filter((h) => {
-    const log = h.log || {};
-    const isCounter = h.habit_type === "counter";
-    const value = Number(log.value || 0);
-    const target = Number(h.target_value || 1);
-    return isCounter ? value >= target : ["done", "frozen"].includes(log.status);
-  }).length;
-  const habitSummary = habits.length
-    ? `<div class="muted" style="margin-bottom:6px">Выполнено ${doneCount}/${habits.length}</div>
-       <div class="progress success" style="margin-bottom:10px"><span style="width:${Math.round((doneCount / habits.length) * 100)}%"></span></div>`
-    : "";
-  $("#today-habits").innerHTML = `<h2>Привычки на сегодня</h2>` + habitSummary + (habits.length ? habits.map((h) => {
-    const log = h.log || {};
-    const isCounter = h.habit_type === "counter";
-    const isAvoid = h.habit_type === "avoid";
-    const value = Number(log.value || 0);
-    const target = Number(h.target_value || 1);
-    // Для счётчика выполнение = достижение цели; иначе — по статусу.
-    const isDone = isCounter ? value >= target : ["done", "frozen"].includes(log.status);
-    const isSkip = log.status === "skipped";
-    const pct = isCounter ? Math.min(100, Math.round((value / target) * 100)) : 0;
-    const mark = isDone ? "✓" : isSkip ? "–" : (isCounter && value > 0 ? "◐" : "○");
-    const cls = isDone ? " is-done" : isSkip ? " is-skip" : "";
-    const streakText = h.streak ? (isAvoid ? `🛡 ${h.streak} дн.` : `🔥 ${h.streak}`) : "";
-    const meta = isCounter
-      ? `<div class="sub">${value}/${target}${h.unit ? " " + esc(h.unit) : ""}${streakText ? " · " + streakText : ""}</div>
-         <div class="progress ${isDone ? "success" : ""}"><span style="width:${pct}%"></span></div>`
-      : `<div class="sub">${streakText || (isDone ? "выполнено" : isSkip ? "пропущено" : "не отмечено")}</div>`;
-    const action = isCounter
-      ? `<button class="icon" data-step="${h.id}" aria-label="Добавить шаг">＋</button>`
-      : `<button class="icon" data-habit="${h.id}" data-done="${isDone ? 1 : 0}" aria-label="${isDone ? "Снять отметку" : "Отметить"}">${isDone ? "↩" : "✓"}</button>`;
-    return `<div class="list-item today-habit${cls}">
-      <span class="th-mark">${mark}</span>
-      <div class="grow"><div class="title">${esc(h.icon)} ${esc(h.title)}</div>${meta}</div>
-      ${action}
+  // Дневной список: общий прогресс + карточки записей (привычки и задачи).
+  const items = data.habits || [];
+  state.dayItems = items;
+  const doneCount = items.filter(isItemDone).length;
+  const total = items.length;
+  const pct = total ? Math.round((doneCount / total) * 100) : 0;
+  const header = `<div class="day-progress">
+      <div class="row" style="justify-content:space-between"><span class="muted">ПРОГРЕСС</span><span class="mono">${pct}%</span></div>
+      <div class="progress ${pct >= 100 ? "success" : ""}"><span style="width:${pct}%"></span></div>
     </div>`;
-  }).join("") : '<div class="muted">Привычек на сегодня нет</div>');
+  const body = total
+    ? items.map((it) => dayCardHTML(it)).join("")
+    : `<div class="empty-state">
+        <div class="empty-ic">🗓</div>
+        <b>На этот день ничего не запланировано</b>
+        <div class="muted">Привычки и задачи, которые вы добавите, появятся здесь в те дни, когда они запланированы.</div>
+        <button class="primary" id="day-add-btn">Добавить</button>
+      </div>`;
+  $("#today-habits").innerHTML = header + body;
+
+  $("#day-add-btn")?.addEventListener("click", openQuickActionsSheet);
+  $$("#today-habits [data-log]").forEach((btn) => btn.addEventListener("click", async () => {
+    const id = btn.dataset.log;
+    if (btn.dataset.done === "1") {
+      await api(`/api/habits/${id}/log?log_date=${sel}`, { method: "DELETE" });
+    } else {
+      await api(`/api/habits/${id}/log`, { method: "POST", body: JSON.stringify({ status: "done", log_date: sel }) });
+    }
+    haptic("medium"); toast("Готово"); renderToday();
+  }));
+  $$("#today-habits [data-step]").forEach((btn) => btn.addEventListener("click", async () => {
+    await api(`/api/habits/${btn.dataset.step}/step`, { method: "POST", body: JSON.stringify({ log_date: sel }) });
+    haptic("light"); toast("Шаг добавлен"); renderToday();
+  }));
+  $$("#today-habits [data-menu]").forEach((btn) => btn.addEventListener("click", () => {
+    const item = (state.dayItems || []).find((x) => String(x.id) === btn.dataset.menu);
+    if (item) openDayItemSheet(item, sel);
+  }));
 
   // Долги со сроком: показываем карточку только при наличии ближайших/просроченных.
   const debts = data.debts || [];
@@ -580,16 +664,7 @@ async function renderToday() {
     <div class="sub">${r.days_left === 0 ? "сегодня" : "через " + r.days_left + " дн."}</div></div>
     <span class="amount-expense">${fmt(r.amount)}</span></div>`).join("") : '<div class="muted">Платежей нет</div>');
 
-  $$("#today-habits [data-habit]").forEach((btn) => btn.addEventListener("click", async () => {
-    const id = btn.dataset.habit;
-    if (btn.dataset.done === "1") return;
-    await api(`/api/habits/${id}/log`, { method: "POST", body: JSON.stringify({ status: "done" }) });
-    haptic("medium"); toast("Отмечено"); renderToday();
-  }));
-  $$("#today-habits [data-step]").forEach((btn) => btn.addEventListener("click", async () => {
-    await api(`/api/habits/${btn.dataset.step}/step`, { method: "POST", body: JSON.stringify({}) });
-    haptic("light"); toast("Шаг добавлен"); renderToday();
-  }));
+  setTopDate(sel);
 }
 
 /* --------------------------- Финансы --------------------------- */
@@ -989,6 +1064,73 @@ function generateRemindersEvery(minutes, from, to) {
   return Array.from(new Set(out)).sort();
 }
 
+// Шторка «Быстрые действия»: выбор типа записи перед созданием.
+function openQuickActionsSheet() {
+  $("#sheet-title").textContent = "Быстрые действия";
+  $("#sheet-content").innerHTML = `
+    <div class="col quick-actions">
+      <button class="qa-item" data-kind="habit">
+        <span class="qa-ic">⚽</span>
+        <span class="grow"><b>Привычка</b><small>Повторяющееся действие с детальным отслеживанием и аналитикой.</small></span>
+        <span class="qa-chev">›</span>
+      </button>
+      <button class="qa-item" data-kind="recurring_task">
+        <span class="qa-ic">🔁</span>
+        <span class="grow"><b>Периодическая задача</b><small>Повторяющееся действие без отслеживания и статистики.</small></span>
+        <span class="qa-chev">›</span>
+      </button>
+      <button class="qa-item" data-kind="task">
+        <span class="qa-ic">➕</span>
+        <span class="grow"><b>Задача</b><small>Разовое событие без постоянного отслеживания.</small></span>
+        <span class="qa-chev">›</span>
+      </button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $$("#sheet-content [data-kind]").forEach((b) => b.addEventListener("click", () => {
+    haptic("light");
+    openHabitSheet(null, b.dataset.kind);
+  }));
+}
+
+// Действия над записью в дневном списке (с учётом выбранной даты).
+function openDayItemSheet(item, dateKey) {
+  $("#sheet-title").textContent = `${item.icon || ""} ${item.title}`.trim();
+  const isCounter = item.habit_type === "counter";
+  const isAvoid = item.habit_type === "avoid";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      <button class="ghost" data-act="done">✅ Отметить выполнение</button>
+      ${isCounter ? '<button class="ghost" data-act="step">➕ Добавить шаг</button>' : ""}
+      ${isAvoid ? '<button class="ghost danger" data-act="relapse">🔴 Отметить срыв</button>' : ""}
+      <button class="ghost" data-act="clear">↩️ Снять отметку</button>
+      <button class="ghost" data-act="edit">✏️ Изменить</button>
+      <button class="ghost danger" data-act="delete">🗑 Удалить</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $$("#sheet-content [data-act]").forEach((btn) => btn.addEventListener("click", async () => {
+    const act = btn.dataset.act;
+    if (act === "edit") { $("#sheet").classList.add("hidden"); openHabitSheet(item); return; }
+    if (act === "delete") {
+      confirmDialog(`Удалить «${item.title}»?`, async () => {
+        await api(`/api/habits/${item.id}`, { method: "DELETE" });
+        $("#sheet").classList.add("hidden");
+        haptic("medium"); toast("Удалено"); renderToday();
+      });
+      return;
+    }
+    if (act === "clear") {
+      await api(`/api/habits/${item.id}/log?log_date=${dateKey}`, { method: "DELETE" });
+    } else if (act === "step") {
+      await api(`/api/habits/${item.id}/step`, { method: "POST", body: JSON.stringify({ log_date: dateKey }) });
+    } else {
+      const status = act === "relapse" ? "relapse" : "done";
+      await api(`/api/habits/${item.id}/log`, { method: "POST", body: JSON.stringify({ status, log_date: dateKey }) });
+    }
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast("Готово"); renderToday();
+  }));
+}
+
 function openHabitActionsSheet(h) {
   $("#sheet-title").textContent = `${h.icon} ${h.title}`;
   const isAvoid = h.habit_type === "avoid";
@@ -1030,17 +1172,21 @@ function openHabitActionsSheet(h) {
   }));
 }
 
-async function openHabitSheet(habit = null) {
+async function openHabitSheet(habit = null, kindArg = "habit") {
   const h = habit || {};
   const isEdit = !!habit;
-  const templates = isEdit ? [] : await api("/api/habits/templates").catch(() => []);
+  const kind = isEdit ? (h.kind || "habit") : (kindArg || "habit");
+  const isHabit = kind === "habit";
+  const isTask = kind === "task";
+  const templates = (isEdit || !isHabit) ? [] : await api("/api/habits/templates").catch(() => []);
   const ICONS = ["✅", "💧", "🏃", "📚", "🧘", "😴", "🥗", "🚭", "💪", "🎯", "🎸", "🧹",
-                 "🤸", "🚶", "🏋️", "🚫", "🇬🇧", "📝"];
+                 "🤸", "🚶", "🏋️", "🚫", "🇬🇧", "📝", "📌", "🔁", "🧺", "🛒"];
   const WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
-  let chosenIcon = h.icon || "✅";
+  let chosenIcon = h.icon || (isTask ? "📌" : kind === "recurring_task" ? "🔁" : "✅");
   let selectedWd = (Array.isArray(h.schedule_value) ? h.schedule_value : [0, 1, 2, 3, 4, 5, 6]).slice();
   let remindTimes = Array.isArray(h.remind_times) ? h.remind_times.slice() : [];
-  $("#sheet-title").textContent = isEdit ? "Изменить привычку" : "Новая привычка";
+  const titles = { habit: "Новая привычка", recurring_task: "Новая периодическая задача", task: "Новая задача" };
+  $("#sheet-title").textContent = isEdit ? "Изменить" : (titles[kind] || "Новая запись");
   $("#sheet-content").innerHTML = `
     <form id="habit-form" class="col">
       ${(!isEdit && templates.length) ? `
@@ -1141,6 +1287,24 @@ async function openHabitSheet(habit = null) {
   typeSel.addEventListener("change", syncType);
   schedSel.addEventListener("change", syncSched);
 
+  // Настройка формы под тип записи: у задач нет типа/счётчика и расписания по дням.
+  if (!isHabit) {
+    typeSel.closest("label")?.classList.add("hidden");
+    $("#hb-counter").classList.add("hidden");
+    $("#hb-remind-goal").classList.add("hidden");
+    $("#hb-part")?.closest("label")?.classList.add("hidden");
+    schedSel.querySelector('option[value="weekly_target"]')?.remove();
+  }
+  if (isTask) {
+    schedSel.closest("label")?.classList.add("hidden");
+    $("#hb-daily").classList.add("hidden");
+    $("#hb-weekly").classList.add("hidden");
+    const dateWrap = document.createElement("label");
+    dateWrap.innerHTML = `Дата <input id="hb-date" type="date" value="${(h.schedule_type === "once" && h.schedule_value) ? String(h.schedule_value) : todayISO()}">`;
+    const remindHeader = Array.from($$("#habit-form .field-label")).find((el) => el.textContent.trim() === "Напоминания");
+    if (remindHeader) remindHeader.parentNode.insertBefore(dateWrap, remindHeader);
+  }
+
   const setIcon = (ic) => {
     chosenIcon = ic;
     $$("#habit-form .icon-opt").forEach((x) => x.classList.toggle("active", x.dataset.icon === ic));
@@ -1214,16 +1378,27 @@ async function openHabitSheet(habit = null) {
 
   $("#habit-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const payload = { title: $("#hb-title").value, icon: chosenIcon, habit_type: typeSel.value };
-    if (typeSel.value === "counter") {
-      payload.target_value = parseInt($("#hb-target").value, 10) || 1;
-      payload.unit = $("#hb-unit").value;
+    const payload = { title: $("#hb-title").value, icon: chosenIcon, kind };
+    if (isHabit) {
+      payload.habit_type = typeSel.value;
+      if (typeSel.value === "counter") {
+        payload.target_value = parseInt($("#hb-target").value, 10) || 1;
+        payload.unit = $("#hb-unit").value;
+      }
+      payload.part_of_day = $("#hb-part").value;
+      payload.schedule_type = schedSel.value;
+      payload.schedule_value = schedSel.value === "daily"
+        ? (selectedWd.length ? selectedWd : [0, 1, 2, 3, 4, 5, 6])
+        : (parseInt($("#hb-weekly-val").value, 10) || 1);
+    } else if (isTask) {
+      payload.habit_type = "boolean";
+      payload.schedule_type = "once";
+      payload.schedule_value = ($("#hb-date")?.value) || todayISO();
+    } else {
+      payload.habit_type = "boolean";
+      payload.schedule_type = "daily";
+      payload.schedule_value = selectedWd.length ? selectedWd : [0, 1, 2, 3, 4, 5, 6];
     }
-    payload.schedule_type = schedSel.value;
-    payload.schedule_value = schedSel.value === "daily"
-      ? (selectedWd.length ? selectedWd : [0, 1, 2, 3, 4, 5, 6])
-      : (parseInt($("#hb-weekly-val").value, 10) || 1);
-    payload.part_of_day = $("#hb-part").value;
     const pendingRemind = ($("#hb-remind-input")?.value || "").trim();
     if (/^\d{1,2}:\d{2}$/.test(pendingRemind)) {
       const norm = pendingRemind.padStart(5, "0");
@@ -1236,8 +1411,8 @@ async function openHabitSheet(habit = null) {
       await api("/api/habits", { method: "POST", body: JSON.stringify(payload) });
     }
     $("#sheet").classList.add("hidden");
-    haptic("medium"); toast(isEdit ? "Привычка обновлена" : "Привычка создана");
-    await renderHabits();
+    haptic("medium"); toast(isEdit ? "Обновлено" : "Создано");
+    if (state.tab === "today") await renderToday(); else await renderHabits();
   });
 }
 
@@ -1857,7 +2032,7 @@ function setupHandlers() {
   };
   $("#tab-habits [data-calprev]")?.addEventListener("click", () => shiftCal(-1));
   $("#tab-habits [data-calnext]")?.addEventListener("click", () => shiftCal(1));
-  $("#add-habit-btn").addEventListener("click", () => openHabitSheet());
+  $("#add-habit-btn").addEventListener("click", openQuickActionsSheet);
   $("#manage-recurring-btn").addEventListener("click", openRecurringManageSheet);
   $("#manage-categories-btn").addEventListener("click", openCategoriesSheet);
   $("#manage-templates-btn").addEventListener("click", openTemplatesManageSheet);
@@ -1911,12 +2086,13 @@ function setupHandlers() {
 
 /* --------------------------- Инициализация --------------------------- */
 
-function setTopDate() {
+function setTopDate(sel) {
   const el = $("#today-label");
   if (!el) return;
-  const d = new Date();
+  const d = sel ? new Date(`${sel}T00:00:00`) : new Date();
   const mon = MONTHS_RU[d.getMonth()];
-  el.textContent = `Сегодня, ${d.getDate()} ${mon.charAt(0).toUpperCase() + mon.slice(1)}`;
+  const prefix = (sel && sel !== todayISO()) ? "" : "Сегодня, ";
+  el.textContent = `${prefix}${d.getDate()} ${mon.charAt(0).toUpperCase() + mon.slice(1)}`;
 }
 
 async function init() {

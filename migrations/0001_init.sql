@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS habits (
     user_id        INTEGER NOT NULL,
     title          TEXT NOT NULL,
     icon           TEXT NOT NULL DEFAULT '',
+    kind           TEXT NOT NULL DEFAULT 'habit',
     habit_type     TEXT NOT NULL DEFAULT 'boolean',
     target_value   INTEGER NOT NULL DEFAULT 1,
     step_value     INTEGER NOT NULL DEFAULT 1,

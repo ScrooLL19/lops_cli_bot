@@ -21,7 +21,7 @@ async def _ensure(user: TelegramUser) -> None:
 async def list_habits(user: TelegramUser = Depends(get_current_user)) -> list[dict]:
     await _ensure(user)
     result = []
-    for habit in await habits.get_habits(user.id):
+    for habit in await habits.get_habits(user.id, kinds=(habits.KIND_HABIT,)):
         habit["streak"] = await habits.compute_streak(user.id, habit)
         progress = await habits.weekly_progress(user.id, habit)
         if progress is not None:
@@ -51,6 +51,7 @@ async def create_habit(payload: HabitIn, user: TelegramUser = Depends(get_curren
         payload.schedule_value,
         payload.remind_times,
         payload.part_of_day,
+        payload.kind,
     )
     return {"id": habit_id}
 

@@ -21,6 +21,14 @@ AVOID = "avoid"
 
 DAILY = "daily"
 WEEKLY_TARGET = "weekly_target"
+ONCE = "once"
+
+# Тип записи: привычка (с аналитикой), периодическая задача (повтор без статистики),
+# разовая задача (одна дата без статистики).
+KIND_HABIT = "habit"
+KIND_RECURRING_TASK = "recurring_task"
+KIND_TASK = "task"
+KINDS = (KIND_HABIT, KIND_RECURRING_TASK, KIND_TASK)
 
 # К какой части суток относится привычка (для брифинга/чек-ина).
 MORNING = "morning"
@@ -37,6 +45,7 @@ STATUS_RELAPSE = "relapse"
 HABIT_FIELDS = {
     "title",
     "icon",
+    "kind",
     "habit_type",
     "target_value",
     "step_value",
@@ -80,18 +89,26 @@ def _decode_habit(row) -> dict:
     habit = dict(row)
     habit["schedule_value"] = json.loads(habit["schedule_value"] or "[]")
     habit["remind_times"] = json.loads(habit["remind_times"] or "[]")
+    if not habit.get("kind"):
+        habit["kind"] = KIND_HABIT
     return habit
 
 
 # --------------------------- CRUD ---------------------------
 
 
-async def get_habits(user_id: int, include_archived: bool = False) -> list[dict]:
+async def get_habits(
+    user_id: int, include_archived: bool = False, kinds: tuple[str, ...] | None = None
+) -> list[dict]:
     sql = "SELECT * FROM habits WHERE user_id = ?"
+    params: list = [user_id]
     if not include_archived:
         sql += " AND is_archived = 0"
+    if kinds:
+        sql += f" AND kind IN ({', '.join('?' for _ in kinds)})"
+        params.extend(kinds)
     sql += " ORDER BY id"
-    rows = await get_db().fetchall(sql, (user_id,))
+    rows = await get_db().fetchall(sql, params)
     return [_decode_habit(row) for row in rows]
 
 
@@ -112,25 +129,42 @@ async def create_habit(
     min_value: int = 0,
     unit: str = "",
     schedule_type: str = DAILY,
-    schedule_value: list | int | None = None,
+    schedule_value: list | int | str | None = None,
     remind_times: list[str] | None = None,
     part_of_day: str = ANYTIME,
+    kind: str = KIND_HABIT,
 ) -> int:
+    kind = kind if kind in KINDS else KIND_HABIT
+    if kind == KIND_TASK:
+        schedule_type = ONCE
+    elif kind == KIND_RECURRING_TASK and schedule_type == ONCE:
+        schedule_type = DAILY
+    if kind != KIND_HABIT:
+        # У задач нет счётчиков и негативного типа — только простая отметка.
+        habit_type = BOOLEAN
+        target_value = 1
+        unit = ""
     if schedule_value is None:
-        schedule_value = list(range(7)) if schedule_type == DAILY else 3
+        if schedule_type == ONCE:
+            schedule_value = local_date(await _user_tz(user_id)).isoformat()
+        elif schedule_type == DAILY:
+            schedule_value = list(range(7))
+        else:
+            schedule_value = 3
     if part_of_day not in PART_OF_DAY:
         part_of_day = ANYTIME
     return await get_db().execute_returning_id(
         """
-        INSERT INTO habits (user_id, title, icon, habit_type, target_value, step_value,
+        INSERT INTO habits (user_id, title, icon, kind, habit_type, target_value, step_value,
                             min_value, unit, schedule_type, schedule_value, remind_times,
                             part_of_day, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             user_id,
             title,
             icon,
+            kind,
             habit_type,
             target_value,
             step_value,
@@ -166,8 +200,11 @@ async def archive_habit(user_id: int, habit_id: int) -> None:
 
 
 def is_scheduled_on(habit: dict, day: date) -> bool:
-    """Запланирована ли привычка на конкретный день (для daily-расписания)."""
-    if habit["schedule_type"] == DAILY:
+    """Запланирована ли запись на конкретный день."""
+    schedule_type = habit["schedule_type"]
+    if schedule_type == ONCE:
+        return str(habit["schedule_value"]) == day.isoformat()
+    if schedule_type == DAILY:
         return day.weekday() in habit["schedule_value"]
     return True  # weekly_target — любой день
 
@@ -184,7 +221,7 @@ async def _count_done(habit_id: int, start: date, end: date) -> int:
 
 
 async def habits_for_date(user_id: int, target: date) -> list[dict]:
-    """Привычки, запланированные на дату (с учётом weekly_target)."""
+    """Записи (привычки и задачи), запланированные на дату (с учётом weekly_target)."""
     habits = await get_habits(user_id)
     result = []
     for habit in habits:
@@ -305,6 +342,8 @@ def _habit_created_date(habit: dict, tz_name: str) -> date | None:
 
 async def compute_streak(user_id: int, habit: dict) -> int:
     """Подсчёт непрерывной серии (для счётчика — по достижению цели)."""
+    if habit.get("kind", KIND_HABIT) != KIND_HABIT:
+        return 0  # задачи не ведут статистику
     db = get_db()
     rows = await db.fetchall(
         "SELECT log_date, status, value FROM habit_logs WHERE habit_id = ?", (habit["id"],)
@@ -383,7 +422,7 @@ async def weekly_progress(user_id: int, habit: dict) -> tuple[int, int] | None:
 
     Считает выполненные дни с начала недели (Пн) по сегодня включительно.
     """
-    if habit["schedule_type"] != WEEKLY_TARGET:
+    if habit.get("kind", KIND_HABIT) != KIND_HABIT or habit["schedule_type"] != WEEKLY_TARGET:
         return None
     tz_name = await _user_tz(user_id)
     today = local_date(tz_name)
@@ -417,7 +456,7 @@ async def month_calendar(user_id: int, month: str | None = None) -> dict:
     start = date(year, mon, 1)
     end = date(year + (mon == 12), (mon % 12) + 1, 1) - timedelta(days=1)
 
-    habits = await get_habits(user_id)
+    habits = await get_habits(user_id, kinds=(KIND_HABIT,))
     result = []
     for habit in habits:
         rows = await get_db().fetchall(
@@ -499,17 +538,29 @@ async def heatmap(user_id: int, habit_id: int, month: str | None = None) -> dict
     }
 
 
-async def today_checklist(user_id: int) -> list[dict]:
-    """Чек-лист привычек на сегодня с текущими логами и streak."""
-    tz_name = await _user_tz(user_id)
-    target = local_date(tz_name)
-    habits = await habits_for_date(user_id, target)
+async def checklist_for_date(user_id: int, target: date | None = None) -> list[dict]:
+    """Чек-лист записей (привычки и задачи) на дату с логами и streak.
+
+    ``target=None`` — сегодня. Streak считается только для привычек.
+    """
+    if target is None:
+        target = local_date(await _user_tz(user_id))
+    items = await habits_for_date(user_id, target)
     result = []
-    for habit in habits:
-        log = await get_log(habit["id"], target.isoformat())
-        streak = await compute_streak(user_id, habit)
-        result.append({**habit, "log": log, "streak": streak})
+    for item in items:
+        log = await get_log(item["id"], target.isoformat())
+        streak = (
+            await compute_streak(user_id, item)
+            if item.get("kind", KIND_HABIT) == KIND_HABIT
+            else 0
+        )
+        result.append({**item, "log": log, "streak": streak})
     return result
+
+
+async def today_checklist(user_id: int) -> list[dict]:
+    """Чек-лист записей на сегодня (обёртка над checklist_for_date)."""
+    return await checklist_for_date(user_id)
 
 
 def matches_part_of_day(item: dict, part: str) -> bool:

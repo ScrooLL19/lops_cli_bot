@@ -407,23 +407,33 @@ function habitGridHTML(habit, calHabit, cal) {
   return head + `<div class="habit-grid">${cells}</div>` + totalLine;
 }
 
-function habitCardHTML(habit, calHabit, cal, curHabit, todayKey) {
+function habitCardHTML(habit, calHabit, cal, curHabit, todayKey, isCurrentMonth) {
   const isCounter = habit.habit_type === "counter";
   const target = Number(habit.target_value || 1);
   const unit = habit.unit ? " " + esc(habit.unit) : "";
-  const curLog = curHabit && curHabit.logs ? curHabit.logs[todayKey] : null;
+  // Состояние «сегодня» и действие (ринг/галочка) актуальны только для текущего месяца:
+  // в других месяцах карточка показывает историю (сетку) без отметки на «сегодня».
+  const curLog = isCurrentMonth && curHabit && curHabit.logs ? curHabit.logs[todayKey] : null;
   const todayValue = Number((curLog && curLog.value) || 0);
   const todayStatus = curLog ? curLog.status : null;
-  const isDone = isCounter ? todayValue >= target : ["done", "frozen"].includes(todayStatus);
+  const isDone = isCurrentMonth
+    && (isCounter ? todayValue >= target : ["done", "frozen"].includes(todayStatus));
   const streak = Number(habit.streak || 0);
   const streakIcon = habit.habit_type === "avoid" ? "🛡" : "🔥";
   const streakText = `${streakIcon} Серия: ${streak}`;
-  const meta = isCounter
-    ? `${streakText} · ${todayValue}/${target}${unit}`
-    : `${streakText} · ${isDone ? "выполнено" : todayStatus === "skipped" ? "пропущено" : "не отмечено"}`;
-  const action = isCounter
-    ? ringHTML(habit, todayValue, target)
-    : `<button class="check-btn${isDone ? " done" : ""}" data-log="${habit.id}" data-done="${isDone ? 1 : 0}" aria-label="${isDone ? "Выполнено" : "Отметить"}">${isDone ? "✓" : ""}</button>`;
+  let meta;
+  if (!isCurrentMonth) {
+    meta = streakText;
+  } else if (isCounter) {
+    meta = `${streakText} · ${todayValue}/${target}${unit}`;
+  } else {
+    meta = `${streakText} · ${isDone ? "выполнено" : todayStatus === "skipped" ? "пропущено" : "не отмечено"}`;
+  }
+  const action = !isCurrentMonth
+    ? ""
+    : isCounter
+      ? ringHTML(habit, todayValue, target)
+      : `<button class="check-btn${isDone ? " done" : ""}" data-log="${habit.id}" data-done="${isDone ? 1 : 0}" aria-label="${isDone ? "Выполнено" : "Отметить"}">${isDone ? "✓" : ""}</button>`;
   const color = habitAvatarColor(habit);
   return `<div class="habit-card${isDone ? " done" : ""}">
     <div class="habit-top">
@@ -891,7 +901,7 @@ async function renderHabits() {
     <span class="item"><span class="dot" style="background:var(--danger)"></span>срыв</span>
   </div>`;
   $("#habits-list").innerHTML = habits.length
-    ? habits.map((h) => habitCardHTML(h, calById[h.id], calendar, curById[h.id], todayKey)).join("") + legend
+    ? habits.map((h) => habitCardHTML(h, calById[h.id], calendar, curById[h.id], todayKey, shownMonthStr === curMonthStr)).join("") + legend
     : '<div class="muted">Привычек пока нет. Добавьте первую — бот напомнит и поможет не сбиться.</div>';
 
   $$("#habits-list [data-menu]").forEach((b) => b.addEventListener("click", () => {

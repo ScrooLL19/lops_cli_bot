@@ -412,7 +412,6 @@ function habitGridHTML(habit, calHabit, cal) {
 function habitCardHTML(habit, calHabit, cal, curHabit, todayKey, isCurrentMonth) {
   const isCounter = habit.habit_type === "counter";
   const target = Number(habit.target_value || 1);
-  const unit = habit.unit ? " " + esc(habit.unit) : "";
   // Состояние «сегодня» и действие (ринг/галочка) актуальны только для текущего месяца:
   // в других месяцах карточка показывает историю (сетку) без отметки на «сегодня».
   const curLog = isCurrentMonth && curHabit && curHabit.logs ? curHabit.logs[todayKey] : null;
@@ -423,14 +422,8 @@ function habitCardHTML(habit, calHabit, cal, curHabit, todayKey, isCurrentMonth)
   const streak = Number(habit.streak || 0);
   const streakIcon = habit.habit_type === "avoid" ? "🛡" : "🔥";
   const streakText = `${streakIcon} Серия: ${streak}`;
-  let meta;
-  if (!isCurrentMonth) {
-    meta = streakText;
-  } else if (isCounter) {
-    meta = `${streakText} · ${todayValue}/${target}${unit}`;
-  } else {
-    meta = `${streakText} · ${isDone ? "выполнено" : todayStatus === "skipped" ? "пропущено" : "не отмечено"}`;
-  }
+  // В шапке карточки — только серия: значение дня и так видно в ячейке календаря.
+  const meta = streakText;
   const action = !isCurrentMonth
     ? ""
     : isCounter

@@ -23,6 +23,9 @@ async def list_habits(user: TelegramUser = Depends(get_current_user)) -> list[di
     result = []
     for habit in await habits.get_habits(user.id):
         habit["streak"] = await habits.compute_streak(user.id, habit)
+        progress = await habits.weekly_progress(user.id, habit)
+        if progress is not None:
+            habit["week_done"], habit["week_target"] = progress
         result.append(habit)
     return result
 

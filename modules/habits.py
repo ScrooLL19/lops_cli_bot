@@ -378,6 +378,31 @@ async def compute_streak(user_id: int, habit: dict) -> int:
     return streak
 
 
+async def weekly_progress(user_id: int, habit: dict) -> tuple[int, int] | None:
+    """Прогресс текущей недели для ``weekly_target``: (сделано, цель). Иначе ``None``.
+
+    Считает выполненные дни с начала недели (Пн) по сегодня включительно.
+    """
+    if habit["schedule_type"] != WEEKLY_TARGET:
+        return None
+    tz_name = await _user_tz(user_id)
+    today = local_date(tz_name)
+    week_start = today - timedelta(days=today.weekday())
+    rows = await get_db().fetchall(
+        """
+        SELECT log_date, status, value FROM habit_logs
+        WHERE habit_id = ? AND log_date >= ? AND log_date <= ?
+        """,
+        (habit["id"], week_start.isoformat(), today.isoformat()),
+    )
+    done = sum(
+        1
+        for row in rows
+        if is_completed(habit, {"status": row["status"], "value": row["value"]})
+    )
+    return done, int(habit["schedule_value"] or 1)
+
+
 # --------------------------- Календарь и heatmap ---------------------------
 
 

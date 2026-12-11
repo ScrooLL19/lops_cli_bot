@@ -77,6 +77,21 @@ async def log_habit(
     return log
 
 
+@router.delete("/habits/{habit_id}/log")
+async def clear_habit_log(
+    habit_id: int,
+    log_date: str | None = None,
+    user: TelegramUser = Depends(get_current_user),
+) -> dict:
+    """Снять отметку привычки за дату (по умолчанию — сегодня)."""
+    date_str = log_date or await habits.local_date_str(user.id)
+    try:
+        await habits.clear_log(user.id, habit_id, date_str)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"ok": True}
+
+
 @router.post("/habits/{habit_id}/step")
 async def step_habit(
     habit_id: int, payload: HabitStepIn, user: TelegramUser = Depends(get_current_user)

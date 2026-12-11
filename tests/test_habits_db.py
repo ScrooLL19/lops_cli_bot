@@ -135,3 +135,18 @@ async def test_create_habit_normalizes_unknown_part_of_day(db) -> None:
     habit_id = await habits.create_habit(1, "Тест", part_of_day="bogus")
     habit = await habits.get_habit(1, habit_id)
     assert habit["part_of_day"] == "anytime"
+
+
+async def test_clear_log_removes_mark(db) -> None:
+    """Снятие отметки удаляет лог за дату (кнопка-переключатель)."""
+    habit_id = await _make_counter(target=2)
+    await habits.increment_habit(1, habit_id, step=2, log_date="2024-01-01")
+    assert await habits.get_log(habit_id, "2024-01-01") is not None
+    await habits.clear_log(1, habit_id, "2024-01-01")
+    assert await habits.get_log(habit_id, "2024-01-01") is None
+
+
+async def test_clear_log_missing_habit_raises(db) -> None:
+    await database.get_db().ensure_user(1, "tester", timezone_name="UTC")
+    with pytest.raises(ValueError):
+        await habits.clear_log(1, 9999, "2024-01-01")

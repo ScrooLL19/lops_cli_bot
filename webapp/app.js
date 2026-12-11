@@ -403,7 +403,7 @@ function habitGridHTML(habit, calHabit, cal) {
   const unit = habit.unit ? " " + esc(habit.unit) : "";
   const totalLine = isCounter
     ? `<div class="habit-total">Итого: <b>${total}</b>${unit} · выполнено ${done}/${scheduled} (${pct}%)</div>`
-    : `<div class="habit-total">Выполнено ${done}/${scheduled} (${pct}%)</div>`;
+    : "";
   return head + `<div class="habit-grid">${cells}</div>` + totalLine;
 }
 
@@ -903,9 +903,14 @@ async function renderHabits() {
     haptic("light"); toast("Шаг добавлен"); renderHabits();
   }));
   $$("#habits-list [data-log]").forEach((b) => b.addEventListener("click", async () => {
-    if (b.dataset.done === "1") return;
-    await api(`/api/habits/${b.dataset.log}/log`, { method: "POST", body: JSON.stringify({ status: "done" }) });
-    haptic("medium"); toast("Отмечено"); renderHabits();
+    const id = b.dataset.log;
+    if (b.dataset.done === "1") {
+      await api(`/api/habits/${id}/log`, { method: "DELETE" });
+      haptic("light"); toast("Отметка снята"); renderHabits();
+    } else {
+      await api(`/api/habits/${id}/log`, { method: "POST", body: JSON.stringify({ status: "done" }) });
+      haptic("medium"); toast("Отмечено"); renderHabits();
+    }
   }));
 }
 
@@ -985,6 +990,7 @@ function openHabitActionsSheet(h) {
       <button class="ghost" data-act="freeze">❄️ Заморозить сегодня (не рвёт серию)</button>
       <button class="ghost" data-act="skip">⏭ Пропустить сегодня</button>
       ${isAvoid ? '<button class="ghost danger" data-act="relapse">🔴 Отметить срыв</button>' : ""}
+      <button class="ghost" data-act="clear">↩️ Снять отметку за сегодня</button>
       <button class="ghost" data-act="edit">✏️ Изменить</button>
       <button class="ghost danger" data-act="delete">🗑 Удалить</button>
     </div>`;
@@ -1001,7 +1007,9 @@ function openHabitActionsSheet(h) {
       });
       return;
     }
-    if (act === "step") {
+    if (act === "clear") {
+      await api(`/api/habits/${h.id}/log`, { method: "DELETE" });
+    } else if (act === "step") {
       await api(`/api/habits/${h.id}/step`, { method: "POST", body: JSON.stringify({}) });
     } else {
       const status = { done: "done", freeze: "frozen", skip: "skipped", relapse: "relapse" }[act];

@@ -242,6 +242,20 @@ async def log_habit(
     return updated
 
 
+async def clear_log(user_id: int, habit_id: int, log_date: str) -> None:
+    """Снять отметку привычки за дату (удалить лог).
+
+    Используется кнопкой-переключателем и действием «Снять отметку»: позволяет
+    отменить случайную отметку «выполнено» или обнулить значение счётчика.
+    """
+    habit = await get_habit(user_id, habit_id)
+    if habit is None:
+        raise ValueError("Привычка не найдена")
+    await get_db().execute(
+        "DELETE FROM habit_logs WHERE habit_id = ? AND log_date = ?", (habit_id, log_date)
+    )
+
+
 def is_completed(habit: dict, log: dict | None) -> bool:
     """Выполнена ли привычка в этот день (для счётчика — ``value ≥ target``)."""
     if not log:

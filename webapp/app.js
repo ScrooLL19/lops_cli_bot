@@ -1348,6 +1348,7 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
   $("#sheet-title").textContent = isEdit ? "Изменить" : (titles[kind] || "Новая запись");
   $("#sheet-content").innerHTML = `
     <form id="habit-form" class="col">
+      ${!isEdit ? '<button type="button" class="sheet-back" id="hb-back">‹ Назад</button>' : ""}
       ${(!isEdit && isHabit && templates.length) ? `
       <label>Из шаблона
         <select id="hb-template">
@@ -1359,6 +1360,7 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
       <button type="submit" class="primary">${isEdit ? "Сохранить" : (submitLabels[kind] || "Создать")}</button>
     </form>`;
   $("#sheet").classList.remove("hidden");
+  $("#hb-back")?.addEventListener("click", openQuickActionsSheet);
 
   // Иконки.
   const setIcon = (ic) => {
@@ -1465,9 +1467,11 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
     }
     const onBox = $("#hb-single-on");
     const timeWrap = $("#hb-single-time-wrap");
-    const syncSingle = () => timeWrap.classList.toggle("hidden", !onBox.checked);
-    onBox.addEventListener("change", syncSingle);
-    syncSingle();
+    timeWrap.classList.toggle("hidden", !onBox.checked);
+    onBox.addEventListener("change", () => {
+      timeWrap.classList.toggle("hidden", !onBox.checked);
+      if (onBox.checked) timeWrap.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
   }
 
   $("#habit-form").addEventListener("submit", async (e) => {

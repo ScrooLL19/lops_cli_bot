@@ -1092,6 +1092,7 @@ async function openHabitSheet(habit = null) {
       </label>
       <div class="field-label">Напоминания</div>
       <div class="chips">
+        <button type="button" class="chip" data-preset="clear">🚫 Без напоминаний</button>
         <button type="button" class="chip" data-preset="interval:120">Каждые 2 ч</button>
         <button type="button" class="chip" data-preset="interval:180">Каждые 3 ч</button>
         <button type="button" class="chip" data-preset="count:3">3×/день</button>
@@ -1199,6 +1200,7 @@ async function openHabitSheet(habit = null) {
   $("#hb-remind-goal").addEventListener("click", () => genFromWindow(parseInt($("#hb-target").value, 10) || 1));
   $$("#habit-form [data-preset]").forEach((b) => b.addEventListener("click", () => {
     const [kind, val] = b.dataset.preset.split(":");
+    if (kind === "clear") { remindTimes = []; renderRemind(); return; }
     const from = $("#hb-remind-from").value, to = $("#hb-remind-to").value;
     remindTimes = kind === "count"
       ? generateRemindersEven(Number(val), from, to)

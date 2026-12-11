@@ -1224,32 +1224,53 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
   const isEdit = !!habit;
   const kind = isEdit ? (h.kind || "habit") : (kindArg || "habit");
   const isHabit = kind === "habit";
+  const isRecurring = kind === "recurring_task";
   const isTask = kind === "task";
   const templates = (isEdit || !isHabit) ? [] : await api("/api/habits/templates").catch(() => []);
   const ICONS = ["✅", "💧", "🏃", "📚", "🧘", "😴", "🥗", "🚭", "💪", "🎯", "🎸", "🧹",
                  "🤸", "🚶", "🏋️", "🚫", "🇬🇧", "📝", "📌", "🔁", "🧺", "🛒"];
   const WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
-  let chosenIcon = h.icon || (isTask ? "📌" : kind === "recurring_task" ? "🔁" : "✅");
+  let chosenIcon = h.icon || (isTask ? "📌" : isRecurring ? "🔁" : "✅");
   let selectedWd = (Array.isArray(h.schedule_value) ? h.schedule_value : [0, 1, 2, 3, 4, 5, 6]).slice();
   let remindTimes = Array.isArray(h.remind_times) ? h.remind_times.slice() : [];
+  const singleOn = remindTimes.length > 0;
+  const singleTime = remindTimes[0] || "09:00";
   const titles = { habit: "Новая привычка", recurring_task: "Новая периодическая задача", task: "Новая задача" };
-  $("#sheet-title").textContent = isEdit ? "Изменить" : (titles[kind] || "Новая запись");
-  $("#sheet-content").innerHTML = `
-    <form id="habit-form" class="col">
-      ${(!isEdit && templates.length) ? `
-      <label>Из шаблона
-        <select id="hb-template">
-          <option value="">— начать с нуля —</option>
-          ${templates.map((t, i) => `<option value="${i}">${esc(t.icon)} ${esc(t.title)}</option>`).join("")}
-        </select>
-      </label>` : ""}
+  const submitLabels = { habit: "Создать привычку", recurring_task: "Создать периодическую задачу", task: "Создать задачу" };
+
+  // Поля собираем по типу записи: каждый тип показывает только релевантные настройки.
+  const titleField = `
       <label>Название
-        <input id="hb-title" type="text" value="${esc(h.title || "")}" placeholder="Например, Выпить воды" required>
-      </label>
+        <input id="hb-title" type="text" value="${esc(h.title || "")}" placeholder="${isTask ? "Например, Позвонить в банк" : isRecurring ? "Например, Оплатить аренду" : "Например, Выпить воды"}" required>
+      </label>`;
+  const iconField = `
       <div class="field-label">Иконка</div>
       <div class="icon-picker">
         ${ICONS.map((ic) => `<button type="button" class="icon-opt${ic === chosenIcon ? " active" : ""}" data-icon="${ic}">${ic}</button>`).join("")}
-      </div>
+      </div>`;
+  const partOfDayField = `
+      <label>Когда отмечать
+        <select id="hb-part">
+          <option value="anytime">В любое время</option>
+          <option value="morning">Утро (в утреннем брифинге)</option>
+          <option value="evening">Вечер (в вечернем чек-ине)</option>
+        </select>
+      </label>`;
+  const weekdaysField = `
+      <div class="field-label">Дни недели</div>
+      <div class="weekday-picker">
+        ${WD.map((d, i) => `<button type="button" class="wd-opt${selectedWd.includes(i) ? " active" : ""}" data-wd="${i}">${d}</button>`).join("")}
+      </div>`;
+  const singleRemindField = `
+      <div class="field-label">Напоминание</div>
+      <label class="check-row"><input id="hb-single-on" type="checkbox"${singleOn ? " checked" : ""}> Напоминать</label>
+      <label id="hb-single-time-wrap"${singleOn ? "" : ' class="hidden"'}>Время
+        <input id="hb-single-time" type="time" value="${singleTime}">
+      </label>`;
+
+  let body = titleField + iconField;
+  if (isHabit) {
+    body += `
       <label>Тип
         <select id="hb-type">
           <option value="boolean">Да / Нет</option>
@@ -1265,25 +1286,14 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
           <input id="hb-unit" type="text" value="${esc(h.unit || "")}" placeholder="напр. раз, мл, стр">
         </label>
       </div>
-      <label>Когда отмечать
-        <select id="hb-part">
-          <option value="anytime">В любое время</option>
-          <option value="morning">Утро (в утреннем брифинге)</option>
-          <option value="evening">Вечер (в вечернем чек-ине)</option>
-        </select>
-      </label>
+      ${partOfDayField}
       <label>Расписание
         <select id="hb-schedule">
           <option value="daily">По дням недели</option>
           <option value="weekly_target">N раз в неделю</option>
         </select>
       </label>
-      <div id="hb-daily" class="col">
-        <div class="field-label">Дни недели</div>
-        <div class="weekday-picker">
-          ${WD.map((d, i) => `<button type="button" class="wd-opt${selectedWd.includes(i) ? " active" : ""}" data-wd="${i}">${d}</button>`).join("")}
-        </div>
-      </div>
+      <div id="hb-daily" class="col">${weekdaysField}</div>
       <label id="hb-weekly" class="hidden">Сколько раз в неделю
         <input id="hb-weekly-val" type="number" min="1" max="7" value="${typeof h.schedule_value === "number" ? h.schedule_value : 3}">
       </label>
@@ -1312,52 +1322,40 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
       <div class="row">
         <input id="hb-remind-input" type="time" value="08:00">
         <button type="button" id="hb-remind-add" class="ghost">➕ Добавить</button>
-      </div>
-      <button type="submit" class="primary">${isEdit ? "Сохранить" : "Создать привычку"}</button>
+      </div>`;
+  } else if (isRecurring) {
+    body += `${partOfDayField}${weekdaysField}${singleRemindField}`;
+  } else {
+    body += `
+      <label>Дата
+        <input id="hb-date" type="date" value="${(h.schedule_type === "once" && h.schedule_value) ? String(h.schedule_value) : todayISO()}">
+      </label>
+      ${singleRemindField}`;
+  }
+
+  $("#sheet-title").textContent = isEdit ? "Изменить" : (titles[kind] || "Новая запись");
+  $("#sheet-content").innerHTML = `
+    <form id="habit-form" class="col">
+      ${(!isEdit && isHabit && templates.length) ? `
+      <label>Из шаблона
+        <select id="hb-template">
+          <option value="">— начать с нуля —</option>
+          ${templates.map((t, i) => `<option value="${i}">${esc(t.icon)} ${esc(t.title)}</option>`).join("")}
+        </select>
+      </label>` : ""}
+      ${body}
+      <button type="submit" class="primary">${isEdit ? "Сохранить" : (submitLabels[kind] || "Создать")}</button>
     </form>`;
   $("#sheet").classList.remove("hidden");
 
-  const typeSel = $("#hb-type");
-  typeSel.value = h.habit_type || "boolean";
-  const schedSel = $("#hb-schedule");
-  schedSel.value = h.schedule_type || "daily";
-  $("#hb-part").value = h.part_of_day || "anytime";
-  const syncType = () => {
-    $("#hb-counter").classList.toggle("hidden", typeSel.value !== "counter");
-    $("#hb-remind-goal").classList.toggle("hidden", typeSel.value !== "counter");
-  };
-  const syncSched = () => {
-    $("#hb-daily").classList.toggle("hidden", schedSel.value !== "daily");
-    $("#hb-weekly").classList.toggle("hidden", schedSel.value !== "weekly_target");
-  };
-  syncType(); syncSched();
-  typeSel.addEventListener("change", syncType);
-  schedSel.addEventListener("change", syncSched);
-
-  // Настройка формы под тип записи: у задач нет типа/счётчика и расписания по дням.
-  if (!isHabit) {
-    typeSel.closest("label")?.classList.add("hidden");
-    $("#hb-counter").classList.add("hidden");
-    $("#hb-remind-goal").classList.add("hidden");
-    $("#hb-part")?.closest("label")?.classList.add("hidden");
-    schedSel.querySelector('option[value="weekly_target"]')?.remove();
-  }
-  if (isTask) {
-    schedSel.closest("label")?.classList.add("hidden");
-    $("#hb-daily").classList.add("hidden");
-    $("#hb-weekly").classList.add("hidden");
-    const dateWrap = document.createElement("label");
-    dateWrap.innerHTML = `Дата <input id="hb-date" type="date" value="${(h.schedule_type === "once" && h.schedule_value) ? String(h.schedule_value) : todayISO()}">`;
-    const remindHeader = Array.from($$("#habit-form .field-label")).find((el) => el.textContent.trim() === "Напоминания");
-    if (remindHeader) remindHeader.parentNode.insertBefore(dateWrap, remindHeader);
-  }
-
+  // Иконки.
   const setIcon = (ic) => {
     chosenIcon = ic;
     $$("#habit-form .icon-opt").forEach((x) => x.classList.toggle("active", x.dataset.icon === ic));
   };
   $$("#habit-form .icon-opt").forEach((b) => b.addEventListener("click", () => setIcon(b.dataset.icon)));
 
+  // Дни недели (привычка и периодическая задача).
   const setWeekdays = (days) => {
     selectedWd = (Array.isArray(days) ? days : [0, 1, 2, 3, 4, 5, 6]).slice();
     $$("#habit-form .wd-opt").forEach((b) => b.classList.toggle("active", selectedWd.includes(Number(b.dataset.wd))));
@@ -1369,89 +1367,125 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
     b.classList.toggle("active");
   }));
 
-  // Предзаполнение формы из шаблона (создание привычки, а не «вслепую»).
-  const applyTemplate = (t) => {
-    if (!t) return;
-    $("#hb-title").value = t.title || "";
-    setIcon(t.icon || chosenIcon);
-    typeSel.value = t.habit_type || "boolean";
-    $("#hb-target").value = t.target_value || 1;
-    $("#hb-unit").value = t.unit || "";
-    schedSel.value = t.schedule_type || "daily";
-    if (schedSel.value === "weekly_target") $("#hb-weekly-val").value = t.schedule_value || 3;
-    else setWeekdays(t.schedule_value);
+  if (isHabit) {
+    const typeSel = $("#hb-type");
+    typeSel.value = h.habit_type || "boolean";
+    const schedSel = $("#hb-schedule");
+    schedSel.value = h.schedule_type || "daily";
+    $("#hb-part").value = h.part_of_day || "anytime";
+    const syncType = () => {
+      $("#hb-counter").classList.toggle("hidden", typeSel.value !== "counter");
+      $("#hb-remind-goal").classList.toggle("hidden", typeSel.value !== "counter");
+    };
+    const syncSched = () => {
+      $("#hb-daily").classList.toggle("hidden", schedSel.value !== "daily");
+      $("#hb-weekly").classList.toggle("hidden", schedSel.value !== "weekly_target");
+    };
     syncType(); syncSched();
-  };
-  const tplSel = $("#hb-template");
-  if (tplSel) tplSel.addEventListener("change", (e) => {
-    applyTemplate(e.target.value === "" ? null : templates[Number(e.target.value)]);
-  });
+    typeSel.addEventListener("change", syncType);
+    schedSel.addEventListener("change", syncSched);
 
-  // Напоминания: генератор «N раз в день + окно» и пресеты + ручное добавление.
-  const renderRemind = () => {
-    const box = $("#hb-remind-chips");
-    box.innerHTML = remindTimes.length
-      ? remindTimes.map((t) => `<button type="button" class="chip" data-remdel="${t}">🕒 ${t} ✕</button>`).join("")
-      : '<span class="muted">Напоминаний нет</span>';
-    $$("#hb-remind-chips [data-remdel]").forEach((b) => b.addEventListener("click", () => {
-      remindTimes = remindTimes.filter((x) => x !== b.dataset.remdel);
+    // Предзаполнение формы из шаблона.
+    const applyTemplate = (t) => {
+      if (!t) return;
+      $("#hb-title").value = t.title || "";
+      setIcon(t.icon || chosenIcon);
+      typeSel.value = t.habit_type || "boolean";
+      $("#hb-target").value = t.target_value || 1;
+      $("#hb-unit").value = t.unit || "";
+      schedSel.value = t.schedule_type || "daily";
+      if (schedSel.value === "weekly_target") $("#hb-weekly-val").value = t.schedule_value || 3;
+      else setWeekdays(t.schedule_value);
+      syncType(); syncSched();
+    };
+    const tplSel = $("#hb-template");
+    if (tplSel) tplSel.addEventListener("change", (e) => {
+      applyTemplate(e.target.value === "" ? null : templates[Number(e.target.value)]);
+    });
+
+    // Напоминания: генератор «N раз в день + окно», пресеты и ручное добавление.
+    const renderRemind = () => {
+      const box = $("#hb-remind-chips");
+      box.innerHTML = remindTimes.length
+        ? remindTimes.map((t) => `<button type="button" class="chip" data-remdel="${t}">🕒 ${t} ✕</button>`).join("")
+        : '<span class="muted">Напоминаний нет</span>';
+      $$("#hb-remind-chips [data-remdel]").forEach((b) => b.addEventListener("click", () => {
+        remindTimes = remindTimes.filter((x) => x !== b.dataset.remdel);
+        renderRemind();
+      }));
+    };
+    const addRemind = () => {
+      const val = ($("#hb-remind-input").value || "").trim();
+      if (!/^\d{1,2}:\d{2}$/.test(val)) return;
+      const norm = val.padStart(5, "0");
+      if (!remindTimes.includes(norm)) { remindTimes.push(norm); remindTimes.sort(); renderRemind(); }
+    };
+    const genFromWindow = (count) => {
+      remindTimes = generateRemindersEven(count, $("#hb-remind-from").value, $("#hb-remind-to").value);
+      renderRemind();
+    };
+    renderRemind();
+    $("#hb-remind-add").addEventListener("click", addRemind);
+    $("#hb-remind-input").addEventListener("change", addRemind);
+    $("#hb-remind-gen").addEventListener("click", () => genFromWindow(parseInt($("#hb-remind-count").value, 10) || 1));
+    $("#hb-remind-goal").addEventListener("click", () => genFromWindow(parseInt($("#hb-target").value, 10) || 1));
+    $$("#habit-form [data-preset]").forEach((b) => b.addEventListener("click", () => {
+      const [presetKind, val] = b.dataset.preset.split(":");
+      if (presetKind === "clear") { remindTimes = []; renderRemind(); return; }
+      const from = $("#hb-remind-from").value, to = $("#hb-remind-to").value;
+      remindTimes = presetKind === "count"
+        ? generateRemindersEven(Number(val), from, to)
+        : generateRemindersEvery(Number(val), from, to);
       renderRemind();
     }));
-  };
-  const addRemind = () => {
-    const val = ($("#hb-remind-input").value || "").trim();
-    if (!/^\d{1,2}:\d{2}$/.test(val)) return;
-    const norm = val.padStart(5, "0");
-    if (!remindTimes.includes(norm)) { remindTimes.push(norm); remindTimes.sort(); renderRemind(); }
-  };
-  const genFromWindow = (count) => {
-    remindTimes = generateRemindersEven(count, $("#hb-remind-from").value, $("#hb-remind-to").value);
-    renderRemind();
-  };
-  renderRemind();
-  $("#hb-remind-add").addEventListener("click", addRemind);
-  $("#hb-remind-input").addEventListener("change", addRemind);
-  $("#hb-remind-gen").addEventListener("click", () => genFromWindow(parseInt($("#hb-remind-count").value, 10) || 1));
-  $("#hb-remind-goal").addEventListener("click", () => genFromWindow(parseInt($("#hb-target").value, 10) || 1));
-  $$("#habit-form [data-preset]").forEach((b) => b.addEventListener("click", () => {
-    const [kind, val] = b.dataset.preset.split(":");
-    if (kind === "clear") { remindTimes = []; renderRemind(); return; }
-    const from = $("#hb-remind-from").value, to = $("#hb-remind-to").value;
-    remindTimes = kind === "count"
-      ? generateRemindersEven(Number(val), from, to)
-      : generateRemindersEvery(Number(val), from, to);
-    renderRemind();
-  }));
+  } else {
+    // Периодическая и разовая задача: одно напоминание в конкретное время.
+    if (isRecurring) $("#hb-part").value = h.part_of_day || "anytime";
+    const onBox = $("#hb-single-on");
+    const timeWrap = $("#hb-single-time-wrap");
+    const syncSingle = () => timeWrap.classList.toggle("hidden", !onBox.checked);
+    onBox.addEventListener("change", syncSingle);
+    syncSingle();
+  }
 
   $("#habit-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const payload = { title: $("#hb-title").value, icon: chosenIcon, kind };
     if (isHabit) {
+      const typeSel = $("#hb-type");
       payload.habit_type = typeSel.value;
       if (typeSel.value === "counter") {
         payload.target_value = parseInt($("#hb-target").value, 10) || 1;
         payload.unit = $("#hb-unit").value;
       }
       payload.part_of_day = $("#hb-part").value;
+      const schedSel = $("#hb-schedule");
       payload.schedule_type = schedSel.value;
       payload.schedule_value = schedSel.value === "daily"
         ? (selectedWd.length ? selectedWd : [0, 1, 2, 3, 4, 5, 6])
         : (parseInt($("#hb-weekly-val").value, 10) || 1);
-    } else if (isTask) {
-      payload.habit_type = "boolean";
-      payload.schedule_type = "once";
-      payload.schedule_value = ($("#hb-date")?.value) || todayISO();
+      const pendingRemind = ($("#hb-remind-input")?.value || "").trim();
+      if (/^\d{1,2}:\d{2}$/.test(pendingRemind)) {
+        const norm = pendingRemind.padStart(5, "0");
+        if (!remindTimes.includes(norm)) remindTimes.push(norm);
+      }
+      payload.remind_times = remindTimes.slice().sort();
     } else {
       payload.habit_type = "boolean";
-      payload.schedule_type = "daily";
-      payload.schedule_value = selectedWd.length ? selectedWd : [0, 1, 2, 3, 4, 5, 6];
+      const singleOnNow = $("#hb-single-on")?.checked;
+      const singleTimeNow = ($("#hb-single-time")?.value || "").trim();
+      payload.remind_times = (singleOnNow && /^\d{1,2}:\d{2}$/.test(singleTimeNow))
+        ? [singleTimeNow.padStart(5, "0")]
+        : [];
+      if (isTask) {
+        payload.schedule_type = "once";
+        payload.schedule_value = ($("#hb-date")?.value) || todayISO();
+      } else {
+        payload.part_of_day = $("#hb-part")?.value || "anytime";
+        payload.schedule_type = "daily";
+        payload.schedule_value = selectedWd.length ? selectedWd : [0, 1, 2, 3, 4, 5, 6];
+      }
     }
-    const pendingRemind = ($("#hb-remind-input")?.value || "").trim();
-    if (/^\d{1,2}:\d{2}$/.test(pendingRemind)) {
-      const norm = pendingRemind.padStart(5, "0");
-      if (!remindTimes.includes(norm)) remindTimes.push(norm);
-    }
-    payload.remind_times = remindTimes.slice().sort();
     if (isEdit) {
       await api(`/api/habits/${habit.id}`, { method: "PATCH", body: JSON.stringify(payload) });
     } else {

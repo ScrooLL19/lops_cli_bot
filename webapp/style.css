@@ -509,7 +509,7 @@ button.danger { color: var(--danger); }
   height: 22px; border-radius: 6px;
   background: var(--panel); border: 1px solid var(--border);
   display: flex; align-items: center; justify-content: center;
-  font-size: 10px; color: var(--muted);
+  font-size: 11px; color: #c9d1d9;
 }
 .hgrid-cell.empty { background: transparent; border-color: transparent; }
 .hgrid-cell.done { background: rgba(63, 185, 80, .3); border-color: var(--success); color: var(--success); }
@@ -519,7 +519,7 @@ button.danger { color: var(--danger); }
 .hgrid-cell.frozen { background: rgba(47, 129, 247, .25); border-color: var(--accent); color: var(--accent-2); }
 .hgrid-cell.relapse { background: rgba(248, 81, 73, .2); border-color: var(--danger); color: var(--danger); }
 .hgrid-cell.today { box-shadow: inset 0 0 0 2px var(--accent-2); }
-.hgrid-cell .hv { font-family: var(--mono); }
+.hgrid-cell .hv { font-family: var(--mono); font-weight: 700; color: #e6edf3; }
 .habit-total { margin-top: 8px; font-size: 12px; color: var(--muted); }
 
 /* Липкая шапка месяца в разделе «Привычки» (видна при скролле списка) */

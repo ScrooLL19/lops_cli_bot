@@ -323,70 +323,117 @@ function shiftMonth(ym, delta) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-function renderCalendar(cal, heat) {
-  const statusClass = { done: "done", partial: "partial", skipped: "skipped", frozen: "frozen", relapse: "relapse", missed: "missed" };
-  if (!cal.habits || !cal.habits.length) { $("#calendar").innerHTML = '<div class="muted">Нет привычек</div>'; return; }
-  const habit = cal.habits.find((h) => h.id === state.selectedHabitId) || cal.habits[0];
-  const logs = habit.logs || {};
+/* --------------------------- Привычки: карточки и единая сетка --------------------------- */
+
+const HABIT_AVATAR_COLORS = ["#2f81f7", "#3fb950", "#d29922", "#a371f7", "#39c5cf", "#db6d28", "#f85149", "#8b949e"];
+
+// Цвет аватара — детерминированно из id/названия (одинаков между рендерами).
+function habitAvatarColor(habit) {
+  const key = String(habit.id ?? habit.title ?? "");
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) % 997;
+  return HABIT_AVATAR_COLORS[h % HABIT_AVATAR_COLORS.length];
+}
+
+// Круглый ринг прогресса для счётчика (тап — добавить шаг).
+function ringHTML(habit, value, target) {
+  const r = 18;
+  const c = 2 * Math.PI * r;
+  const pct = Math.max(0, Math.min(1, target ? value / target : 0));
+  const off = c * (1 - pct);
+  return `<button class="ring-btn" data-step="${habit.id}" aria-label="Добавить шаг">
+    <svg class="ring-svg" viewBox="0 0 46 46" aria-hidden="true">
+      <circle class="ring-bg" cx="23" cy="23" r="${r}"></circle>
+      <circle class="ring-fg" cx="23" cy="23" r="${r}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}"></circle>
+    </svg>
+    <span class="ring-plus">＋</span>
+  </button>`;
+}
+
+// Единая адаптивная сетка: boolean/avoid → цвет по статусу, counter → число + интенсивность.
+function habitGridHTML(habit, calHabit, cal) {
+  const isCounter = habit.habit_type === "counter";
+  const target = Number(habit.target_value || 1);
+  const isDaily = habit.schedule_type === "daily";
+  const sched = Array.isArray(habit.schedule_value) ? habit.schedule_value : [0, 1, 2, 3, 4, 5, 6];
+  const logs = (calHabit && calHabit.logs) || {};
   const now = new Date();
   const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  const isDaily = habit.schedule_type === "daily";
-  const isCounter = habit.habit_type === "counter";
-  const target = Number(habit.target_value || 1);
-  const sched = Array.isArray(habit.schedule_value) ? habit.schedule_value : [0, 1, 2, 3, 4, 5, 6];
-  const scheduled = (dt) => isDaily && sched.includes((dt.getDay() + 6) % 7);
+  const first = new Date(cal.year, cal.month - 1, 1);
+  const lead = (first.getDay() + 6) % 7; // Пн = 0
   let cells = "";
+  for (let i = 0; i < lead; i++) cells += '<div class="hgrid-cell empty"></div>';
+  let total = 0, scheduled = 0, done = 0;
   for (let d = 1; d <= cal.days; d++) {
     const dt = new Date(cal.year, cal.month - 1, d);
     const key = `${cal.year}-${String(cal.month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
     const log = logs[key];
-    let st = null;
+    const scheduledDay = !isDaily || sched.includes((dt.getDay() + 6) % 7);
+    const future = dt > todayMid;
+    let cls = "";
     let style = "";
-    let title = "";
+    let inner = "";
     if (isCounter) {
       const value = Number((log && log.value) || 0);
-      if (value >= target) st = "done";
-      else if (value > 0) st = "partial";
-      else if (scheduled(dt) && dt < todayMid) st = "missed";
+      if (scheduledDay && !future) { scheduled++; total += value; }
       if (value > 0) {
-        // Heatmap интенсивности: насыщенность ∝ value/target.
-        const alpha = (0.15 + 0.5 * Math.min(1, value / target)).toFixed(2);
-        style = ` style="background:rgba(63,185,80,${alpha});border-color:var(--success);color:var(--success)"`;
-        title = ` title="${value}/${target}"`;
+        const alpha = (0.18 + 0.6 * Math.min(1, value / target)).toFixed(2);
+        style = ` style="background:rgba(63,185,80,${alpha});border-color:var(--success)"`;
+        cls = value >= target ? " done" : " partial";
+        inner = `<span class="hv">${value}</span>`;
+      } else if (scheduledDay && !future) {
+        cls = " missed";
       }
+      if (scheduledDay && value >= target) done++;
     } else {
-      st = log ? log.status : null;
-      if (!st && scheduled(dt) && dt < todayMid) st = "missed";
+      const status = log ? log.status : null;
+      let st = status;
+      if (!st && scheduledDay && !future) st = "missed";
+      if (scheduledDay && !future) scheduled++;
+      if (st === "done" || st === "frozen") done++;
+      cls = st ? " " + st : "";
+      inner = `<span class="hd">${d}</span>`;
     }
     const todayCls = key === todayKey ? " today" : "";
-    cells += `<div class="cal-cell ${statusClass[st] || ""}${todayCls}"${style}${title}>${d}</div>`;
+    cells += `<div class="hgrid-cell${cls}${todayCls}"${style}>${inner}</div>`;
   }
-  const percentLine = heat ? `<div class="hm-line">Выполнено за месяц: <b>${heat.done}/${heat.scheduled}</b> (${heat.percent}%)</div>` : "";
-  const monthLabel = `${MONTHS_FULL_RU[cal.month - 1]} ${cal.year}`;
-  $("#calendar").innerHTML = `
-    <div class="muted" style="margin-bottom:6px">${esc(habit.icon)} ${esc(habit.title)} — нажмите привычку выше, чтобы переключить</div>
-    <div class="cal-month">
-      <button type="button" class="nav" data-calprev aria-label="Предыдущий месяц">‹</button>
-      <b>${monthLabel}</b>
-      <button type="button" class="nav" data-calnext aria-label="Следующий месяц">›</button>
+  const pct = scheduled ? Math.round((done / scheduled) * 100) : 0;
+  const head = `<div class="hgrid-head">${WEEKDAYS_RU.map((w) => `<span>${w[0]}</span>`).join("")}</div>`;
+  const unit = habit.unit ? " " + esc(habit.unit) : "";
+  const totalLine = isCounter
+    ? `<div class="habit-total">Итого: <b>${total}</b>${unit} · выполнено ${done}/${scheduled} (${pct}%)</div>`
+    : `<div class="habit-total">Выполнено ${done}/${scheduled} (${pct}%)</div>`;
+  return head + `<div class="habit-grid">${cells}</div>` + totalLine;
+}
+
+function habitCardHTML(habit, calHabit, cal, curHabit, todayKey) {
+  const isCounter = habit.habit_type === "counter";
+  const target = Number(habit.target_value || 1);
+  const unit = habit.unit ? " " + esc(habit.unit) : "";
+  const curLog = curHabit && curHabit.logs ? curHabit.logs[todayKey] : null;
+  const todayValue = Number((curLog && curLog.value) || 0);
+  const todayStatus = curLog ? curLog.status : null;
+  const isDone = isCounter ? todayValue >= target : ["done", "frozen"].includes(todayStatus);
+  const streak = Number(habit.streak || 0);
+  const streakIcon = habit.habit_type === "avoid" ? "🛡" : "🔥";
+  const streakText = `${streakIcon} Серия: ${streak}`;
+  const meta = isCounter
+    ? `${streakText} · ${todayValue}/${target}${unit}`
+    : `${streakText} · ${isDone ? "выполнено" : todayStatus === "skipped" ? "пропущено" : "не отмечено"}`;
+  const action = isCounter
+    ? ringHTML(habit, todayValue, target)
+    : `<button class="check-btn${isDone ? " done" : ""}" data-log="${habit.id}" data-done="${isDone ? 1 : 0}" aria-label="${isDone ? "Выполнено" : "Отметить"}">${isDone ? "✓" : ""}</button>`;
+  const color = habitAvatarColor(habit);
+  return `<div class="habit-card${isDone ? " done" : ""}">
+    <div class="habit-top">
+      <div class="habit-avatar" style="--av:${color}22;color:${color}">${esc(habit.icon || "✅")}</div>
+      <div class="grow"><div class="title">${esc(habit.title)}</div><div class="sub">${meta}</div></div>
+      ${action}
+      <button class="icon habit-menu" data-menu="${habit.id}" aria-label="Действия">⋮</button>
     </div>
-    ${percentLine}
-    <div class="cal-head">${WEEKDAYS_RU.map((w) => `<span>${w}</span>`).join("")}</div>
-    <div class="calendar">${cells}</div>
-    <div class="legend cal-legend">
-      <span class="item"><span class="dot" style="background:var(--success)"></span>выполнено</span>
-      <span class="item"><span class="dot" style="background:rgba(63,185,80,.45)"></span>частично</span>
-      <span class="item"><span class="dot" style="background:var(--accent)"></span>заморожено</span>
-      <span class="item"><span class="dot" style="background:var(--muted)"></span>пропущено</span>
-      <span class="item"><span class="dot" style="background:var(--danger)"></span>пропуск / срыв</span>
-    </div>`;
-  const go = (delta) => {
-    state.calMonth = shiftMonth(`${cal.year}-${String(cal.month).padStart(2, "0")}`, delta);
-    haptic("light"); renderHabits();
-  };
-  $("#calendar [data-calprev]")?.addEventListener("click", () => go(-1));
-  $("#calendar [data-calnext]")?.addEventListener("click", () => go(1));
+    ${habitGridHTML(habit, calHabit, cal)}
+  </div>`;
 }
 
 /* --------------------------- Вкладки --------------------------- */
@@ -817,71 +864,48 @@ function habitSubtitle(h) {
 }
 
 async function renderHabits() {
-  const monthParam = state.calMonth ? `?month=${state.calMonth}` : "";
-  const [habits, calendar] = await Promise.all([
+  const curMonthStr = new Date().toISOString().slice(0, 7);
+  const shownMonthStr = state.calMonth || curMonthStr;
+  // Показываемый месяц — для сетки; текущий — для состояния сегодняшнего действия.
+  const [habits, calendar, curCal] = await Promise.all([
     api("/api/habits"),
-    api(`/api/habits/calendar${monthParam}`),
+    api(`/api/habits/calendar?month=${shownMonthStr}`),
+    shownMonthStr === curMonthStr ? Promise.resolve(null) : api(`/api/habits/calendar?month=${curMonthStr}`),
   ]);
   state.habits = habits;
-  if (!habits.some((h) => h.id === state.selectedHabitId)) {
-    state.selectedHabitId = habits.length ? habits[0].id : null;
-  }
-  let heat = null;
-  if (state.selectedHabitId) {
-    const hm = state.calMonth ? `&month=${state.calMonth}` : "";
-    try { heat = await api(`/api/habits/heatmap?habit_id=${state.selectedHabitId}${hm}`); } catch (_) {}
-  }
-  $("#habits-list").innerHTML = habits.length ? habits.map((h) => `
-    <div class="list-item habit-row${h.id === state.selectedHabitId ? " selected" : ""}" data-select="${h.id}">
-      <div class="grow"><div class="title">${esc(h.icon)} ${esc(h.title)}</div>
-      <div class="sub">${habitSubtitle(h)}</div></div>
-      <span class="chev" aria-hidden="true">›</span>
-      ${h.habit_type === "counter" ? `<button class="icon" data-step="${h.id}" title="Добавить шаг">➕</button>` : ""}
-      <button class="icon" data-edit="${h.id}" title="Изменить">✏️</button>
-      ${h.habit_type === "counter" ? "" : `<button class="icon" data-log="${h.id}" title="Отметить">✔️</button>`}
-    </div>`).join("") : '<div class="muted">Привычек пока нет</div>';
-  renderCalendar(calendar, heat);
+  const curCalendar = curCal || calendar;
+  const calById = {};
+  (calendar.habits || []).forEach((h) => { calById[h.id] = h; });
+  const curById = {};
+  (curCalendar.habits || []).forEach((h) => { curById[h.id] = h; });
 
-  // Тап по строке — переключить привычку в календаре (без шторки).
-  $$("#habits-list .habit-row").forEach((row) => row.addEventListener("click", (e) => {
-    if (e.target.closest("button")) return;
-    if (row.dataset.longpress === "1") { row.dataset.longpress = ""; return; }
-    const id = Number(row.dataset.select);
-    if (id === state.selectedHabitId) { renderHabits(); return; }
-    state.selectedHabitId = id;
-    haptic("light"); renderHabits();
-  }));
-  // Кнопка «✏️» — редактирование привычки.
-  $$("#habits-list [data-edit]").forEach((b) => b.addEventListener("click", () => {
-    const h = state.habits.find((x) => x.id === Number(b.dataset.edit));
-    if (h) openHabitSheet(h);
-  }));
-  // Долгий тап по строке — расширенные действия (заморозка, пропуск, срыв, удалить).
-  $$("#habits-list .habit-row").forEach((row) => {
-    let timer = null;
-    const start = () => {
-      timer = setTimeout(() => {
-        timer = null;
-        row.dataset.longpress = "1";
-        const h = state.habits.find((x) => x.id === Number(row.dataset.select));
-        if (h) { haptic("medium"); openHabitActionsSheet(h); }
-      }, 500);
-    };
-    const cancel = () => { if (timer) { clearTimeout(timer); timer = null; } };
-    row.addEventListener("touchstart", start, { passive: true });
-    row.addEventListener("touchend", cancel);
-    row.addEventListener("touchmove", cancel, { passive: true });
-    row.addEventListener("mousedown", start);
-    row.addEventListener("mouseup", cancel);
-    row.addEventListener("mouseleave", cancel);
-  });
-  $$("#habits-list [data-log]").forEach((b) => b.addEventListener("click", async () => {
-    await api(`/api/habits/${b.dataset.log}/log`, { method: "POST", body: JSON.stringify({ status: "done" }) });
-    haptic("medium"); toast("Отмечено"); renderHabits();
+  const now = new Date();
+  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+  $("#habits-month").textContent = `${MONTHS_FULL_RU[calendar.month - 1]} ${calendar.year}`;
+  const legend = `<div class="legend cal-legend">
+    <span class="item"><span class="dot" style="background:var(--success)"></span>выполнено</span>
+    <span class="item"><span class="dot" style="background:rgba(63,185,80,.45)"></span>частично</span>
+    <span class="item"><span class="dot" style="background:var(--accent)"></span>заморожено</span>
+    <span class="item"><span class="dot" style="background:var(--muted)"></span>пропущено</span>
+    <span class="item"><span class="dot" style="background:var(--danger)"></span>срыв</span>
+  </div>`;
+  $("#habits-list").innerHTML = habits.length
+    ? habits.map((h) => habitCardHTML(h, calById[h.id], calendar, curById[h.id], todayKey)).join("") + legend
+    : '<div class="muted">Привычек пока нет. Добавьте первую — бот напомнит и поможет не сбиться.</div>';
+
+  $$("#habits-list [data-menu]").forEach((b) => b.addEventListener("click", () => {
+    const h = state.habits.find((x) => x.id === Number(b.dataset.menu));
+    if (h) openHabitActionsSheet(h);
   }));
   $$("#habits-list [data-step]").forEach((b) => b.addEventListener("click", async () => {
     await api(`/api/habits/${b.dataset.step}/step`, { method: "POST", body: JSON.stringify({}) });
     haptic("light"); toast("Шаг добавлен"); renderHabits();
+  }));
+  $$("#habits-list [data-log]").forEach((b) => b.addEventListener("click", async () => {
+    if (b.dataset.done === "1") return;
+    await api(`/api/habits/${b.dataset.log}/log`, { method: "POST", body: JSON.stringify({ status: "done" }) });
+    haptic("medium"); toast("Отмечено"); renderHabits();
   }));
 }
 
@@ -961,7 +985,6 @@ function openHabitActionsSheet(h) {
       <button class="ghost" data-act="freeze">❄️ Заморозить сегодня (не рвёт серию)</button>
       <button class="ghost" data-act="skip">⏭ Пропустить сегодня</button>
       ${isAvoid ? '<button class="ghost danger" data-act="relapse">🔴 Отметить срыв</button>' : ""}
-      <button class="ghost" data-act="select">📅 Показать в календаре</button>
       <button class="ghost" data-act="edit">✏️ Изменить</button>
       <button class="ghost danger" data-act="delete">🗑 Удалить</button>
     </div>`;
@@ -969,10 +992,6 @@ function openHabitActionsSheet(h) {
   $$("#sheet-content [data-act]").forEach((b) => b.addEventListener("click", async () => {
     const act = b.dataset.act;
     if (act === "edit") { $("#sheet").classList.add("hidden"); openHabitSheet(h); return; }
-    if (act === "select") {
-      state.selectedHabitId = h.id;
-      $("#sheet").classList.add("hidden"); haptic("light"); renderHabits(); return;
-    }
     if (act === "delete") {
       confirmDialog(`Удалить привычку «${h.title}»?`, async () => {
         await api(`/api/habits/${h.id}`, { method: "DELETE" });
@@ -1811,6 +1830,14 @@ async function openUsersManageSheet() {
 
 function setupHandlers() {
   $$(".tabbtn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  // Переключение месяца в разделе «Привычки» (общее для всех карточек).
+  const shiftCal = (delta) => {
+    const base = state.calMonth || new Date().toISOString().slice(0, 7);
+    state.calMonth = shiftMonth(base, delta);
+    haptic("light"); renderHabits();
+  };
+  $("#tab-habits [data-calprev]")?.addEventListener("click", () => shiftCal(-1));
+  $("#tab-habits [data-calnext]")?.addEventListener("click", () => shiftCal(1));
   $("#add-habit-btn").addEventListener("click", () => openHabitSheet());
   $("#manage-recurring-btn").addEventListener("click", openRecurringManageSheet);
   $("#manage-categories-btn").addEventListener("click", openCategoriesSheet);
@@ -1865,6 +1892,14 @@ function setupHandlers() {
 
 /* --------------------------- Инициализация --------------------------- */
 
+function setTopDate() {
+  const el = $("#today-label");
+  if (!el) return;
+  const d = new Date();
+  const mon = MONTHS_RU[d.getMonth()];
+  el.textContent = `Сегодня, ${d.getDate()} ${mon.charAt(0).toUpperCase() + mon.slice(1)}`;
+}
+
 async function init() {
   tg = (await loadTelegramSdk()) || tg;
   try {
@@ -1873,6 +1908,7 @@ async function init() {
     tg?.disableVerticalSwipes?.();
   } catch (_) {}
 
+  setTopDate();
   setupHandlers();
   if (!(tg?.initData || initDataFromHash())) {
     toast("Откройте дашборд кнопкой в боте", true);

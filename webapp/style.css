@@ -565,8 +565,14 @@ button.danger { color: var(--danger); }
 
 /* --------------------------- Дневной вид «Сегодня» --------------------------- */
 
-/* Лента дней недели (выбор дня) */
-.weekstrip { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 6px; margin-bottom: 4px; }
+/* Лента дней недели (выбор дня) — липкая под шапкой */
+.weekstrip {
+  display: flex; gap: 6px; overflow-x: auto;
+  position: sticky; top: calc(env(safe-area-inset-top) + 42px); z-index: 9;
+  padding: 6px 0; margin: 0 0 4px;
+  background: var(--bg);
+  box-shadow: 0 10px 12px -10px rgba(0, 0, 0, .6);
+}
 .wday {
   flex: 0 0 auto; min-width: 46px; padding: 6px 4px; border-radius: 12px;
   background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);

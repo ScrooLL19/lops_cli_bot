@@ -118,6 +118,21 @@ async def test_weekly_target_two_not_met_this_week(db) -> None:
     assert await habits.compute_streak(1, habit) == 0
 
 
+async def test_weekly_progress_value(db) -> None:
+    hid = await _mk(
+        habit_type=habits.BOOLEAN, schedule_type=habits.WEEKLY_TARGET, schedule_value=3
+    )
+    await habits.log_habit(1, hid, _d(0), habits.STATUS_DONE)
+    habit = await habits.get_habit(1, hid)
+    assert await habits.weekly_progress(1, habit) == (1, 3)
+
+
+async def test_weekly_progress_none_for_daily(db) -> None:
+    hid = await _mk(habit_type=habits.BOOLEAN)
+    habit = await habits.get_habit(1, hid)
+    assert await habits.weekly_progress(1, habit) is None
+
+
 # --------------------------- avoid ---------------------------
 
 

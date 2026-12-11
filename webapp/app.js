@@ -403,9 +403,13 @@ function habitGridHTML(habit, calHabit, cal) {
   const pct = scheduled ? Math.round((done / scheduled) * 100) : 0;
   const head = `<div class="hgrid-head">${WEEKDAYS_RU.map((w) => `<span>${w[0]}</span>`).join("")}</div>`;
   const unit = habit.unit ? " " + esc(habit.unit) : "";
-  const totalLine = isCounter
-    ? `<div class="habit-total">Итого: <b>${total}</b>${unit} · выполнено ${done}/${scheduled} (${pct}%)</div>`
+  // Для счётчиков показываем цель — иначе непонятно, почему серия/прогресс нулевые.
+  let totalLine = isCounter
+    ? `<div class="habit-total">🎯 Цель: <b>${target}</b>${unit} · Итого: <b>${total}</b>${unit} · ${done}/${scheduled} (${pct}%)</div>`
     : "";
+  if (habit.schedule_type === "weekly_target" && habit.week_target) {
+    totalLine += `<div class="habit-total">📅 На этой неделе: <b>${Number(habit.week_done || 0)}</b>/${Number(habit.week_target)}</div>`;
+  }
   return head + `<div class="habit-grid">${cells}</div>` + totalLine;
 }
 

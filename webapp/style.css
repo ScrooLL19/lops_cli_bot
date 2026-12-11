@@ -554,6 +554,15 @@ button.danger { color: var(--danger); }
 }
 #add-habit-btn:active { background: #34a853; }
 
+/* Запасные дни */
+.spare-head { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
+.spare-ring { position: relative; width: 72px; height: 72px; flex: 0 0 auto; }
+.spare-ring .ring-svg { width: 72px; height: 72px; }
+.spare-ring .spare-num {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-weight: 700; font-size: 15px; color: var(--text);
+}
+
 /* --------------------------- Дневной вид «Сегодня» --------------------------- */
 
 /* Лента дней недели (выбор дня) */

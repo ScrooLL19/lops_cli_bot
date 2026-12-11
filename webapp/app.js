@@ -426,8 +426,9 @@ function habitCardHTML(habit, calHabit, cal, curHabit, todayKey, isCurrentMonth)
   const streak = Number(habit.streak || 0);
   const streakIcon = habit.habit_type === "avoid" ? "🛡" : "🔥";
   const streakText = `${streakIcon} Серия: ${streak}`;
-  // В шапке карточки — только серия: значение дня и так видно в ячейке календаря.
-  const meta = streakText;
+  // В шапке карточки — серия и запасные дни (если накоплены).
+  const spareBadge = habit.spare && habit.spare.available ? ` · 🛟 ${habit.spare.available}` : "";
+  const meta = streakText + spareBadge;
   const action = !isCurrentMonth
     ? ""
     : isCounter
@@ -1131,6 +1132,48 @@ function openDayItemSheet(item, dateKey) {
   }));
 }
 
+// Кольцо запасных дней (статичное, без действия).
+function spareRingHTML(value, max) {
+  const r = 22, c = 2 * Math.PI * r;
+  const pct = max ? Math.min(1, value / max) : 0;
+  const off = c * (1 - pct);
+  return `<div class="spare-ring">
+    <svg class="ring-svg" viewBox="0 0 54 54" aria-hidden="true">
+      <circle class="ring-bg" cx="27" cy="27" r="${r}"></circle>
+      <circle class="ring-fg" cx="27" cy="27" r="${r}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}"></circle>
+    </svg>
+    <span class="spare-num">${value}/${max}</span>
+  </div>`;
+}
+
+// Шторка «Запасные дни»: ринг N/M, прогресс до следующего, тумблер авто-серии.
+async function openSpareSheet(h) {
+  const s = await api(`/api/habits/${h.id}/spares`).catch(() => null);
+  if (!s) { toast("Не удалось загрузить запасные дни", true); return; }
+  $("#sheet-title").textContent = "Запасные дни";
+  const nextLine = s.at_max ? "Максимум запасных достигнут" : `До следующего — ${s.to_next} активных дней`;
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      <div class="spare-head">
+        ${spareRingHTML(s.available, s.max)}
+        <div class="muted">${nextLine}</div>
+      </div>
+      <label class="check-row">
+        <input id="spare-auto" type="checkbox" ${s.auto_freeze ? "checked" : ""}>
+        <span>Автоматически сохранять серии</span>
+      </label>
+      <div class="muted">За ${s.every} активных дней — один запасной (макс. ${s.max}). При пропуске запасной автоматически сохраняет серию.</div>
+      <button class="ghost" id="spare-close">Закрыть</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $("#spare-auto").addEventListener("change", async (e) => {
+    await api(`/api/habits/${h.id}`, { method: "PATCH", body: JSON.stringify({ auto_freeze: e.target.checked ? 1 : 0 }) });
+    haptic("medium");
+    toast(e.target.checked ? "Авто-сохранение серий включено" : "Авто-сохранение серий выключено");
+  });
+  $("#spare-close").addEventListener("click", () => $("#sheet").classList.add("hidden"));
+}
+
 function openHabitActionsSheet(h) {
   $("#sheet-title").textContent = `${h.icon} ${h.title}`;
   const isAvoid = h.habit_type === "avoid";
@@ -1142,6 +1185,7 @@ function openHabitActionsSheet(h) {
       <button class="ghost" data-act="skip">⏭ Пропустить сегодня</button>
       ${isAvoid ? '<button class="ghost danger" data-act="relapse">🔴 Отметить срыв</button>' : ""}
       <button class="ghost" data-act="clear">↩️ Снять отметку за сегодня</button>
+      <button class="ghost" data-act="spares">🛟 Запасные дни</button>
       <button class="ghost" data-act="edit">✏️ Изменить</button>
       <button class="ghost danger" data-act="delete">🗑 Удалить</button>
     </div>`;
@@ -1149,6 +1193,7 @@ function openHabitActionsSheet(h) {
   $$("#sheet-content [data-act]").forEach((b) => b.addEventListener("click", async () => {
     const act = b.dataset.act;
     if (act === "edit") { $("#sheet").classList.add("hidden"); openHabitSheet(h); return; }
+    if (act === "spares") { $("#sheet").classList.add("hidden"); openSpareSheet(h); return; }
     if (act === "delete") {
       confirmDialog(`Удалить привычку «${h.title}»?`, async () => {
         await api(`/api/habits/${h.id}`, { method: "DELETE" });

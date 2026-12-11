@@ -14,7 +14,7 @@ from core.logging import get_logger
 
 logger = get_logger(__name__)
 
-CURRENT_SCHEMA_VERSION = 6
+CURRENT_SCHEMA_VERSION = 7
 
 
 def utcnow_iso() -> str:
@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS habits (
     part_of_day    TEXT NOT NULL DEFAULT 'anytime',
     is_archived    INTEGER NOT NULL DEFAULT 0,
     created_at     TEXT NOT NULL DEFAULT '',
+    auto_freeze    INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (user_id) REFERENCES users(user_id)
 );
 
@@ -107,6 +108,7 @@ CREATE TABLE IF NOT EXISTS habit_logs (
     value    INTEGER NOT NULL DEFAULT 0,
     status   TEXT NOT NULL DEFAULT 'done',
     note     TEXT NOT NULL DEFAULT '',
+    auto     INTEGER NOT NULL DEFAULT 0,
     UNIQUE (habit_id, log_date),
     FOREIGN KEY (habit_id) REFERENCES habits(id)
 );
@@ -340,6 +342,16 @@ async def _migrate_add_habit_kind(db: "Database") -> None:
     await db.execute("ALTER TABLE habits ADD COLUMN kind TEXT NOT NULL DEFAULT 'habit'")
 
 
+async def _migrate_add_spare_days(db: "Database") -> None:
+    """v7: запасные дни — авто-заморозка серий. Идемпотентно."""
+    cols = await db.fetchall("PRAGMA table_info(habits)")
+    if not any(col["name"] == "auto_freeze" for col in cols):
+        await db.execute("ALTER TABLE habits ADD COLUMN auto_freeze INTEGER NOT NULL DEFAULT 0")
+    log_cols = await db.fetchall("PRAGMA table_info(habit_logs)")
+    if not any(col["name"] == "auto" for col in log_cols):
+        await db.execute("ALTER TABLE habit_logs ADD COLUMN auto INTEGER NOT NULL DEFAULT 0")
+
+
 async def _migrate_seed_categories(db: "Database") -> None:
     """v4: дополнить набор категорий у существующих пользователей (по имени+типу).
 
@@ -456,6 +468,7 @@ class Database:
             4: _migrate_seed_categories,
             5: _migrate_add_habit_created_at,
             6: _migrate_add_habit_kind,
+            7: _migrate_add_spare_days,
         }
         for target in range(version + 1, CURRENT_SCHEMA_VERSION + 1):
             migration = migrations.get(target)

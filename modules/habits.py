@@ -30,6 +30,11 @@ KIND_RECURRING_TASK = "recurring_task"
 KIND_TASK = "task"
 KINDS = (KIND_HABIT, KIND_RECURRING_TASK, KIND_TASK)
 
+# Запасные дни: за каждые SPARE_EVERY активных дней — один запасной (макс. SPARE_MAX),
+# который автоматически сохраняет серию при пропуске (при включённом auto_freeze).
+SPARE_EVERY = 7
+SPARE_MAX = 3
+
 # К какой части суток относится привычка (для брифинга/чек-ина).
 MORNING = "morning"
 EVENING = "evening"
@@ -46,6 +51,7 @@ HABIT_FIELDS = {
     "title",
     "icon",
     "kind",
+    "auto_freeze",
     "habit_type",
     "target_value",
     "step_value",
@@ -252,6 +258,7 @@ async def log_habit(
     status: str,
     value: int | None = None,
     note: str = "",
+    auto: int = 0,
 ) -> dict:
     """Создать/обновить лог привычки (upsert по UNIQUE(habit_id, log_date))."""
     db = get_db()
@@ -268,13 +275,13 @@ async def log_habit(
 
     if existing:
         await db.execute(
-            "UPDATE habit_logs SET value = ?, status = ?, note = ? WHERE habit_id = ? AND log_date = ?",
-            (value, status, note or existing["note"], habit_id, log_date),
+            "UPDATE habit_logs SET value = ?, status = ?, note = ?, auto = ? WHERE habit_id = ? AND log_date = ?",
+            (value, status, note or existing["note"], auto, habit_id, log_date),
         )
     else:
         await db.execute(
-            "INSERT INTO habit_logs (habit_id, user_id, log_date, value, status, note) VALUES (?, ?, ?, ?, ?, ?)",
-            (habit_id, user_id, log_date, value, status, note),
+            "INSERT INTO habit_logs (habit_id, user_id, log_date, value, status, note, auto) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (habit_id, user_id, log_date, value, status, note, auto),
         )
     assert (updated := await get_log(habit_id, log_date)) is not None
     return updated
@@ -292,6 +299,68 @@ async def clear_log(user_id: int, habit_id: int, log_date: str) -> None:
     await get_db().execute(
         "DELETE FROM habit_logs WHERE habit_id = ? AND log_date = ?", (habit_id, log_date)
     )
+
+
+# --------------------------- Запасные дни ---------------------------
+
+
+async def spare_status(user_id: int, habit: dict) -> dict:
+    """Состояние запасных дней: заработано, доступно, прогресс до следующего.
+
+    За каждые ``SPARE_EVERY`` выполненных дней — один запасной (до ``SPARE_MAX``).
+    Израсходованные — авто-заморозки (``status='frozen'`` с ``auto=1``).
+    """
+    rows = await get_db().fetchall(
+        "SELECT status, auto FROM habit_logs WHERE habit_id = ?", (habit["id"],)
+    )
+    active = sum(1 for r in rows if r["status"] == STATUS_DONE)
+    used = sum(1 for r in rows if r["status"] == STATUS_FROZEN and int(r["auto"] or 0) == 1)
+    earned = min(SPARE_MAX, active // SPARE_EVERY)
+    available = max(0, earned - used)
+    progress = active % SPARE_EVERY
+    return {
+        "active_days": active,
+        "earned": earned,
+        "used": used,
+        "available": available,
+        "max": SPARE_MAX,
+        "every": SPARE_EVERY,
+        "progress": progress,
+        "to_next": SPARE_EVERY - progress,
+        "at_max": earned >= SPARE_MAX,
+        "auto_freeze": int(habit.get("auto_freeze") or 0),
+    }
+
+
+async def reconcile_spares(user_id: int, habit: dict, days_back: int = SPARE_EVERY) -> int:
+    """Авто-заморозка пропущенных запланированных дней за счёт запасных.
+
+    Только для привычек с включённым ``auto_freeze``: для каждого пропущенного дня
+    (без лога) в пределах последних ``days_back`` суток списывается запасной и
+    ставится лог ``frozen`` с флагом ``auto=1`` (серия сохраняется). Возвращает
+    число замороженных дней.
+    """
+    if habit.get("kind", KIND_HABIT) != KIND_HABIT or not int(habit.get("auto_freeze") or 0):
+        return 0
+    if habit.get("schedule_type") != DAILY:
+        return 0
+    tz_name = await _user_tz(user_id)
+    today = local_date(tz_name)
+    available = (await spare_status(user_id, habit))["available"]
+    if available <= 0:
+        return 0
+    frozen = 0
+    for offset in range(days_back, 0, -1):
+        if frozen >= available:
+            break
+        day = today - timedelta(days=offset)
+        if not is_scheduled_on(habit, day):
+            continue
+        if await get_log(habit["id"], day.isoformat()):
+            continue
+        await log_habit(user_id, habit["id"], day.isoformat(), STATUS_FROZEN, auto=1)
+        frozen += 1
+    return frozen
 
 
 def is_completed(habit: dict, log: dict | None) -> bool:

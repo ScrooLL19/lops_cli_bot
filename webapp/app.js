@@ -388,8 +388,10 @@ function habitGridHTML(habit, calHabit, cal) {
       if (scheduledDay && value >= target) done++;
     } else {
       const status = log ? log.status : null;
+      const isAvoid = habit.habit_type === "avoid";
       let st = status;
-      if (!st && scheduledDay && !future) st = "missed";
+      // Для негативных привычек отсутствие лога — «чистый» день, а не пропуск.
+      if (!st && scheduledDay && !future && !isAvoid) st = "missed";
       if (scheduledDay && !future) scheduled++;
       if (st === "done" || st === "frozen") done++;
       cls = st ? " " + st : "";

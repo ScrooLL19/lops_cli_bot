@@ -76,3 +76,19 @@ def parse_month(month: str | None, tz_name: str) -> tuple[int, int]:
             pass
     now = local_now(tz_name)
     return now.year, now.month
+
+
+def in_quiet_hours(hhmm: str, evening: str, morning: str) -> bool:
+    """Попадает ли локальное время ``HH:MM`` в окно тишины ``[evening, morning)``.
+
+    Окно тихих часов — от вечернего времени чек-ина до утреннего (переход через
+    полночь). Пример: ``evening='23:00'``, ``morning='10:00'`` → тишина 23:00–10:00.
+    Если окно вырождено (``evening == morning``) или задано в «неверном» порядке
+    (``evening < morning``), тихих часов нет. Сравнение строк корректно для
+    формата ``HH:MM`` с ведущими нулями.
+    """
+    if not evening or not morning or evening == morning:
+        return False
+    if evening < morning:
+        return False
+    return hhmm >= evening or hhmm < morning

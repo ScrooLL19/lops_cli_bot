@@ -12,7 +12,7 @@ from core import error_reporter
 from core.config import get_settings
 from core.database import get_db
 from core.logging import get_logger
-from core.timeutil import local_now
+from core.timeutil import in_quiet_hours, local_now
 from modules import finance, habits
 from bot import keyboards, notifications
 
@@ -126,16 +126,22 @@ async def tick(bot: Bot) -> None:
         hhmm = local.strftime("%H:%M")
         period = local.date().isoformat()
 
+        morning_time = user["morning_time"] or settings.morning_time
+        evening_time = user["evening_time"] or settings.evening_time
+        # Окно тишины — от вечернего чек-ина до утреннего (через полночь).
+        quiet = in_quiet_hours(hhmm, evening_time, morning_time)
         try:
-            if hhmm == (user["morning_time"] or settings.morning_time):
+            if hhmm == morning_time:
                 await _send_morning(bot, user_id, period)
-            if hhmm == (user["evening_time"] or settings.evening_time):
+            if hhmm == evening_time:
                 await _send_evening(bot, user_id, period)
                 if local.weekday() == 6:  # воскресенье
                     await _send_weekly_report(bot, user_id, period)
-            await _send_habit_reminders(bot, user_id, local)
-            await _send_recurring_reminders(bot, user_id)
-            await _check_budget_alerts(bot, user_id, local)
+            # В тихие часы не шлём напоминания/алерты (брифинг и чек-ин — на границах окна).
+            if not quiet:
+                await _send_habit_reminders(bot, user_id, local)
+                await _send_recurring_reminders(bot, user_id)
+                await _check_budget_alerts(bot, user_id, local)
         except Exception as exc:  # noqa: BLE001
             logger.exception("Ошибка tick для пользователя %s: %s", user_id, exc)
             await error_reporter.report_error("scheduler", exc)

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d1117">
   <title>LOPS — Life Ops</title>
-  <link rel="stylesheet" href="/static/style.css?v=33">
+  <link rel="stylesheet" href="/static/style.css?v=34">
   <!-- telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и
        подключается в конце body перед app.js: telegram.org может быть
        недоступен у клиента, локальная копия грузится с нашего домена. -->
@@ -90,12 +90,12 @@
       <section id="tab-habits" class="tab hidden">
         <div class="card">
           <div class="card-head">
-            <h2>Привычки</h2>
             <div class="cal-nav">
               <button type="button" class="mini" data-calprev aria-label="Предыдущий месяц">‹</button>
               <b id="habits-month"></b>
               <button type="button" class="mini" data-calnext aria-label="Следующий месяц">›</button>
             </div>
+            <button id="add-habit-btn" aria-label="Добавить привычку">＋</button>
           </div>
           <div id="habits-list"></div>
         </div>
@@ -204,8 +204,6 @@
         <span>Настройки</span>
       </button>
     </nav>
-
-    <button id="add-habit-btn" class="fab" aria-label="Добавить привычку">＋</button>
   </div>
 
   <div id="toast" class="toast hidden"></div>
@@ -220,6 +218,6 @@
   </div>
 
   <script src="/static/telegram-web-app.js"></script>
-  <script src="/static/app.js?v=33"></script>
+  <script src="/static/app.js?v=34"></script>
 </body>
 </html>

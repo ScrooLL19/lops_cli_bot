@@ -292,6 +292,7 @@ button.danger { color: var(--danger); }
   padding: 22px 16px calc(18px + env(safe-area-inset-bottom));
   max-height: 88vh;
   overflow-y: auto;
+  scroll-padding-bottom: 72px;
 }
 .sheet-body::before {
   content: "";
@@ -313,6 +314,16 @@ button.danger { color: var(--danger); }
   background: var(--panel-2);
   border: 1px solid var(--border);
   color: var(--muted);
+}
+/* Кнопка «Назад» внутри формы (возврат к выбору типа) */
+.sheet-back {
+  align-self: flex-start;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--accent-2);
+  font-size: 14px;
 }
 /* Главная кнопка шторки всегда видна над клавиатурой/скроллом */
 .sheet-body .primary {
@@ -486,6 +497,7 @@ button.danger { color: var(--danger); }
   font-size: 14px;
   line-height: 1;
 }
+.topbar .cal-nav .mini svg { width: 16px; height: 16px; display: block; }
 
 /* Привычки: карточки и единая адаптивная сетка */
 .cal-nav { display: flex; align-items: center; gap: 6px; }

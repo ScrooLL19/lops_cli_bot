@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d1117">
   <title>LOPS — Life Ops</title>
-  <link rel="stylesheet" href="/static/style.css?v=48">
+  <link rel="stylesheet" href="/static/style.css?v=49">
   <!-- telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и
        подключается в конце body перед app.js: telegram.org может быть
        недоступен у клиента, локальная копия грузится с нашего домена. -->
@@ -20,7 +20,9 @@
         <button type="button" class="mini" data-calprev aria-label="Предыдущий месяц">‹</button>
         <b id="habits-month"></b>
         <button type="button" class="mini" data-calnext aria-label="Следующий месяц">›</button>
-        <button type="button" class="mini" id="tasks-btn" aria-label="Задачи и повторения">🗂</button>
+        <button type="button" class="mini" id="tasks-btn" aria-label="Задачи и повторения">
+          <svg class="ti-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
+        </button>
       </div>
     </header>
 
@@ -219,6 +221,6 @@
   </div>
 
   <script src="/static/telegram-web-app.js"></script>
-  <script src="/static/app.js?v=48"></script>
+  <script src="/static/app.js?v=49"></script>
 </body>
 </html>

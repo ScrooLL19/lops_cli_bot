@@ -1235,6 +1235,7 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
   let remindTimes = Array.isArray(h.remind_times) ? h.remind_times.slice() : [];
   const singleOn = remindTimes.length > 0;
   const singleTime = remindTimes[0] || "09:00";
+  const monthlyDay = (h.schedule_type === "monthly" && h.schedule_value) ? Number(h.schedule_value) : 1;
   const titles = { habit: "Новая привычка", recurring_task: "Новая периодическая задача", task: "Новая задача" };
   const submitLabels = { habit: "Создать привычку", recurring_task: "Создать периодическую задачу", task: "Создать задачу" };
 
@@ -1263,7 +1264,7 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
       </div>`;
   const singleRemindField = `
       <div class="field-label">Напоминание</div>
-      <label class="check-row"><input id="hb-single-on" type="checkbox"${singleOn ? " checked" : ""}> Напоминать</label>
+      <label class="switch-row"><span>Напоминать</span><input id="hb-single-on" type="checkbox"${singleOn ? " checked" : ""}></label>
       <label id="hb-single-time-wrap"${singleOn ? "" : ' class="hidden"'}>Время
         <input id="hb-single-time" type="time" value="${singleTime}">
       </label>`;
@@ -1324,7 +1325,18 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
         <button type="button" id="hb-remind-add" class="ghost">➕ Добавить</button>
       </div>`;
   } else if (isRecurring) {
-    body += `${partOfDayField}${weekdaysField}${singleRemindField}`;
+    body += `${partOfDayField}
+      <label>Расписание
+        <select id="hb-schedule">
+          <option value="daily">По дням недели</option>
+          <option value="monthly">Раз в месяц</option>
+        </select>
+      </label>
+      <div id="hb-daily" class="col">${weekdaysField}</div>
+      <label id="hb-monthly" class="hidden">День месяца
+        <input id="hb-monthly-day" type="number" min="1" max="31" value="${monthlyDay}">
+      </label>
+      ${singleRemindField}`;
   } else {
     body += `
       <label>Дата
@@ -1440,7 +1452,17 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
     }));
   } else {
     // Периодическая и разовая задача: одно напоминание в конкретное время.
-    if (isRecurring) $("#hb-part").value = h.part_of_day || "anytime";
+    if (isRecurring) {
+      $("#hb-part").value = h.part_of_day || "anytime";
+      const schedSel = $("#hb-schedule");
+      schedSel.value = h.schedule_type === "monthly" ? "monthly" : "daily";
+      const syncSched = () => {
+        $("#hb-daily").classList.toggle("hidden", schedSel.value !== "daily");
+        $("#hb-monthly").classList.toggle("hidden", schedSel.value !== "monthly");
+      };
+      syncSched();
+      schedSel.addEventListener("change", syncSched);
+    }
     const onBox = $("#hb-single-on");
     const timeWrap = $("#hb-single-time-wrap");
     const syncSingle = () => timeWrap.classList.toggle("hidden", !onBox.checked);
@@ -1482,8 +1504,14 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
         payload.schedule_value = ($("#hb-date")?.value) || todayISO();
       } else {
         payload.part_of_day = $("#hb-part")?.value || "anytime";
-        payload.schedule_type = "daily";
-        payload.schedule_value = selectedWd.length ? selectedWd : [0, 1, 2, 3, 4, 5, 6];
+        const schedSel = $("#hb-schedule");
+        if (schedSel && schedSel.value === "monthly") {
+          payload.schedule_type = "monthly";
+          payload.schedule_value = Math.min(Math.max(parseInt($("#hb-monthly-day")?.value, 10) || 1, 1), 31);
+        } else {
+          payload.schedule_type = "daily";
+          payload.schedule_value = selectedWd.length ? selectedWd : [0, 1, 2, 3, 4, 5, 6];
+        }
       }
     }
     if (isEdit) {
@@ -1495,6 +1523,65 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
     haptic("medium"); toast(isEdit ? "Обновлено" : "Создано");
     if (state.tab === "today") await renderToday(); else await renderHabits();
   });
+}
+
+// Экран управления задачами и повторениями (разовые и периодические).
+function taskScheduleLabel(item) {
+  if (item.kind === "task") return "📅 " + fmtDate(item.schedule_value);
+  if (item.schedule_type === "monthly") return `🔁 ${item.schedule_value}-го числа`;
+  const WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+  const days = Array.isArray(item.schedule_value) ? item.schedule_value.slice().sort((a, b) => a - b) : [];
+  if (days.length === 7) return "🔁 Ежедневно";
+  if (!days.length) return "🔁 —";
+  return "🔁 " + days.map((d) => WD[d]).join(", ");
+}
+
+async function openTasksManageSheet() {
+  const items = await api("/api/tasks").catch(() => []);
+  const recs = items.filter((x) => x.kind === "recurring_task");
+  const tasks = items.filter((x) => x.kind === "task");
+  const row = (it) => `<button class="qa-item" data-task="${it.id}">
+      <span class="qa-ic">${it.icon || "📌"}</span>
+      <span class="grow"><b>${esc(it.title)}</b><small>${taskScheduleLabel(it)}</small></span>
+      <span class="qa-chev">›</span>
+    </button>`;
+  $("#sheet-title").textContent = "Задачи и повторения";
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      ${recs.length ? `<div class="field-label">Периодические задачи</div>${recs.map(row).join("")}` : ""}
+      ${tasks.length ? `<div class="field-label">Разовые задачи</div>${tasks.map(row).join("")}` : ""}
+      ${(!recs.length && !tasks.length) ? '<div class="muted">Задач пока нет. Добавьте их кнопкой ниже.</div>' : ""}
+      <button class="primary" id="tasks-add-btn">➕ Добавить задачу</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $("#tasks-add-btn").addEventListener("click", openQuickActionsSheet);
+  $$("#sheet-content [data-task]").forEach((b) => b.addEventListener("click", () => {
+    const it = items.find((x) => String(x.id) === b.dataset.task);
+    if (it) openTaskActionsSheet(it);
+  }));
+}
+
+function openTaskActionsSheet(item) {
+  $("#sheet-title").textContent = `${item.icon || ""} ${item.title}`.trim();
+  $("#sheet-content").innerHTML = `
+    <div class="col">
+      <div class="muted">${taskScheduleLabel(item)}</div>
+      <button class="ghost" data-act="edit">✏️ Изменить</button>
+      <button class="ghost danger" data-act="delete">🗑 Удалить</button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $$("#sheet-content [data-act]").forEach((btn) => btn.addEventListener("click", async () => {
+    if (btn.dataset.act === "edit") {
+      $("#sheet").classList.add("hidden");
+      openHabitSheet(item);
+      return;
+    }
+    confirmDialog(`Удалить «${item.title}»?`, async () => {
+      await api(`/api/habits/${item.id}`, { method: "DELETE" });
+      haptic("medium"); toast("Удалено");
+      openTasksManageSheet();
+    });
+  }));
 }
 
 async function openRecurringManageSheet() {
@@ -2114,6 +2201,7 @@ function setupHandlers() {
   $("#habits-month-nav [data-calprev]")?.addEventListener("click", () => shiftCal(-1));
   $("#habits-month-nav [data-calnext]")?.addEventListener("click", () => shiftCal(1));
   $("#add-habit-btn").addEventListener("click", openQuickActionsSheet);
+  $("#tasks-btn")?.addEventListener("click", openTasksManageSheet);
   $("#manage-recurring-btn").addEventListener("click", openRecurringManageSheet);
   $("#manage-categories-btn").addEventListener("click", openCategoriesSheet);
   $("#manage-templates-btn").addEventListener("click", openTemplatesManageSheet);

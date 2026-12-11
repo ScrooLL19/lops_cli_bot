@@ -428,6 +428,30 @@ button.danger { color: var(--danger); }
 .wd-opt.active { border-color: var(--accent); background: rgba(47, 129, 247, .15); color: var(--text); }
 .check-row { flex-direction: row !important; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
 
+/* Тумблер-переключатель (напр. «Напоминать» в форме задачи) */
+.col .switch-row {
+  flex-direction: row !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--text);
+}
+.switch-row input[type="checkbox"] {
+  width: 46px; height: 26px; min-width: 46px; flex: 0 0 auto;
+  appearance: none; -webkit-appearance: none;
+  background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 999px; position: relative; cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.switch-row input[type="checkbox"]::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: var(--muted); transition: transform .15s ease, background .15s ease;
+}
+.switch-row input[type="checkbox"]:checked { background: rgba(63, 185, 80, .28); border-color: var(--success); }
+.switch-row input[type="checkbox"]:checked::after { transform: translateX(20px); background: var(--success); }
+
 /* Заголовок карточки с компактной кнопкой */
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .card-head h2 { margin: 0; }

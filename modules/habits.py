@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import calendar
 import json
 from datetime import date, datetime, timedelta
 
@@ -21,6 +22,7 @@ AVOID = "avoid"
 
 DAILY = "daily"
 WEEKLY_TARGET = "weekly_target"
+MONTHLY = "monthly"
 ONCE = "once"
 
 # Тип записи: привычка (с аналитикой), периодическая задача (повтор без статистики),
@@ -155,6 +157,8 @@ async def create_habit(
             schedule_value = local_date(await _user_tz(user_id)).isoformat()
         elif schedule_type == DAILY:
             schedule_value = list(range(7))
+        elif schedule_type == MONTHLY:
+            schedule_value = 1
         else:
             schedule_value = 3
     if part_of_day not in PART_OF_DAY:
@@ -212,6 +216,11 @@ def is_scheduled_on(habit: dict, day: date) -> bool:
         return str(habit["schedule_value"]) == day.isoformat()
     if schedule_type == DAILY:
         return day.weekday() in habit["schedule_value"]
+    if schedule_type == MONTHLY:
+        # День месяца; если такого числа нет (напр. 31-е) — последний день месяца.
+        want = int(habit["schedule_value"] or 1)
+        last = calendar.monthrange(day.year, day.month)[1]
+        return day.day == min(want, last)
     return True  # weekly_target — любой день
 
 

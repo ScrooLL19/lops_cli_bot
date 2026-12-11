@@ -73,7 +73,7 @@ class HabitIn(BaseModel):
     step_value: int = 10
     min_value: int = 0
     unit: str = ""
-    schedule_type: Literal["daily", "weekly_target", "once"] = "daily"
+    schedule_type: Literal["daily", "weekly_target", "monthly", "once"] = "daily"
     schedule_value: list[int] | int | str = Field(default_factory=lambda: list(range(7)))
     remind_times: list[str] = Field(default_factory=list)
     part_of_day: Literal["morning", "evening", "anytime"] = "anytime"
@@ -89,7 +89,7 @@ class HabitUpdate(BaseModel):
     step_value: int | None = None
     min_value: int | None = None
     unit: str | None = None
-    schedule_type: Literal["daily", "weekly_target", "once"] | None = None
+    schedule_type: Literal["daily", "weekly_target", "monthly", "once"] | None = None
     schedule_value: list[int] | int | str | None = None
     remind_times: list[str] | None = None
     part_of_day: Literal["morning", "evening", "anytime"] | None = None

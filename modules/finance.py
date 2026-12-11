@@ -488,14 +488,14 @@ async def daily_budget(user_id: int, month: str | None = None) -> dict:
     }
 
 
-async def today_spending(user_id: int) -> dict:
-    """Факт операций за текущий локальный день: расход, доход и их количество."""
+async def spending_for(user_id: int, log_date: str) -> dict:
+    """Факт операций за указанный локальный день (ISO-дата): расход, доход, количество."""
     db = get_db()
     row = await db.fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))
     tz_name = row["timezone"] if row else "Asia/Krasnoyarsk"
-    now = local_now(tz_name)
     tz = get_tz(tz_name)
-    start_local = datetime.combine(now.date(), time.min, tzinfo=tz)
+    day = date.fromisoformat(log_date)
+    start_local = datetime.combine(day, time.min, tzinfo=tz)
     end_local = start_local + timedelta(days=1)
     start_utc = start_local.astimezone(timezone.utc).isoformat()
     end_utc = end_local.astimezone(timezone.utc).isoformat()
@@ -516,6 +516,13 @@ async def today_spending(user_id: int) -> dict:
             expense = int(r["total"] or 0)
         count += int(r["cnt"] or 0)
     return {"expense": expense, "income": income, "count": count}
+
+
+async def today_spending(user_id: int) -> dict:
+    """Факт операций за текущий локальный день (обёртка над spending_for)."""
+    row = await get_db().fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))
+    tz_name = row["timezone"] if row else "Asia/Krasnoyarsk"
+    return await spending_for(user_id, local_now(tz_name).date().isoformat())
 
 
 async def forecast(user_id: int, month: str | None = None) -> dict:

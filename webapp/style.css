@@ -476,7 +476,7 @@ button.danger { color: var(--danger); }
   background: var(--av, var(--panel));
   border: 1px solid var(--border);
 }
-.habit-card .grow { min-width: 0; }
+.habit-card .grow { flex: 1; min-width: 0; }
 .habit-card .title { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .habit-card .sub { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .habit-menu { color: var(--muted); }

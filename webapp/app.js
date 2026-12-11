@@ -1,7 +1,7 @@
 /* LOPS — фронтенд Mini App (Vanilla JS, SVG-графики, UX-фишки) */
 
 let tg = window.Telegram?.WebApp || null;
-const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null, calMonth: null, templates: [], txLimit: 50, selectedDate: null, dayItems: [] };
+const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null, calMonth: null, templates: [], txPage: 0, selectedDate: null, dayItems: [] };
 
 // telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и подключается
 // синхронно в index.html — это убирает зависимость от доступности telegram.org.
@@ -672,13 +672,16 @@ async function renderToday() {
 
 /* --------------------------- Финансы --------------------------- */
 
+const TX_PAGE = 10;
+
 async function renderFinance() {
   const month = new Date().toISOString().slice(0, 7);
+  const page = state.txPage || 0;
   const [analytics, forecast, trend, txs, templates, debts] = await Promise.all([
     api(`/api/analytics/month?month=${month}`),
     api(`/api/analytics/forecast?month=${month}`),
     api("/api/analytics/trend?months=6"),
-    api(`/api/transactions?month=${month}&limit=${state.txLimit}`),
+    api(`/api/transactions?month=${month}&limit=${TX_PAGE}&offset=${page * TX_PAGE}`),
     api("/api/templates"),
     api("/api/debts"),
   ]);
@@ -696,9 +699,21 @@ async function renderFinance() {
       <div class="sub">${fmtDate(t.created_at)}${t.comment ? " · " + esc(t.comment) : ""}</div></div>
       <span class="amount ${t.type === "income" ? "amount-income" : "amount-expense"}">${t.type === "income" ? "+" : "-"}${fmt(t.amount)}</span>
       <button class="icon" data-txmenu="${t.id}" aria-label="Действия">⋯</button>
-    </div>`).join("") : '<div class="muted">Операций пока нет</div>';
+    </div>`).join("") : '<div class="muted">Операций за этот месяц нет</div>';
 
-  $("#tx-more-btn").classList.toggle("hidden", txs.length < state.txLimit);
+  // Пагинация операций: по 10 на страницу (offset уже поддержан на бэке).
+  const hasPrev = page > 0;
+  const hasNext = txs.length === TX_PAGE;
+  const pager = $("#tx-pager");
+  if (pager) {
+    pager.classList.toggle("hidden", !hasPrev && !hasNext);
+    pager.innerHTML = `
+      <button class="mini" data-page="prev"${hasPrev ? "" : " disabled"}>‹</button>
+      <span class="muted">Страница ${page + 1}</span>
+      <button class="mini" data-page="next"${hasNext ? "" : " disabled"}>›</button>`;
+    pager.querySelector("[data-page='prev']")?.addEventListener("click", () => { state.txPage = Math.max(0, page - 1); renderFinance(); });
+    pager.querySelector("[data-page='next']")?.addEventListener("click", () => { state.txPage = page + 1; renderFinance(); });
+  }
 
   $$("#transactions [data-txmenu]").forEach((b) => b.addEventListener("click", () => {
     const tx = txs.find((x) => x.id === Number(b.dataset.txmenu));
@@ -739,6 +754,92 @@ function openTxActionsSheet(tx) {
   });
 }
 
+// Шторка «Быстрые действия» на вкладке «Финансы»: что добавить.
+function openFinanceQuickActionsSheet() {
+  $("#sheet-title").textContent = "Быстрые действия";
+  $("#sheet-content").innerHTML = `
+    <div class="col quick-actions">
+      <button class="qa-item" data-fin="expense">
+        <span class="qa-ic">🧾</span>
+        <span class="grow"><b>Добавить расход</b><small>Еда, покупки, счета.</small></span>
+        <span class="qa-chev">›</span>
+      </button>
+      <button class="qa-item" data-fin="income">
+        <span class="qa-ic">💰</span>
+        <span class="grow"><b>Добавить доход</b><small>Зарплата, бонусы, поступления.</small></span>
+        <span class="qa-chev">›</span>
+      </button>
+      <button class="qa-item" data-fin="recurring">
+        <span class="qa-ic">🔁</span>
+        <span class="grow"><b>Регулярные платежи</b><small>Аренда, подписки, коммуналка.</small></span>
+        <span class="qa-chev">›</span>
+      </button>
+      <button class="qa-item" data-fin="debt">
+        <span class="qa-ic">🤝</span>
+        <span class="grow"><b>Долг или заём</b><small>Деньги, которые даёте в долг или занимаете.</small></span>
+        <span class="qa-chev">›</span>
+      </button>
+    </div>`;
+  $("#sheet").classList.remove("hidden");
+  $$("#sheet-content [data-fin]").forEach((b) => b.addEventListener("click", () => {
+    haptic("light");
+    const v = b.dataset.fin;
+    if (v === "recurring") openRecurringManageSheet();
+    else if (v === "debt") openDebtsManageSheet();
+    else openTxSheet(v);
+  }));
+}
+
+// Форма новой операции (расход/доход) — вместо inline-блока «Быстрое добавление».
+async function openTxSheet(type = "expense") {
+  const cats = state.categories.length ? state.categories : await api("/api/categories");
+  state.categories = cats;
+  const typeCats = cats.filter((c) => c.type === type);
+  const tpls = type === "expense" ? (state.templates || []) : [];
+  $("#sheet-title").textContent = type === "income" ? "Новый доход" : "Новый расход";
+  $("#sheet-content").innerHTML = `
+    <form id="tx-form" class="col">
+      ${tpls.length ? `<div class="field-label">Из шаблона</div>
+      <div class="chips">${tpls.map((t) => `<button type="button" class="chip" data-tpl="${t.id}">${esc(t.icon)} ${esc(t.title)} · ${fmt(t.amount)}</button>`).join("")}</div>` : ""}
+      <label>Сумма, ₽
+        <input id="tx-amount" type="number" step="0.01" inputmode="decimal" required>
+      </label>
+      <label>Комментарий
+        <input id="tx-comment" type="text" placeholder="Напр. кофе">
+      </label>
+      <div class="field-label">Категория</div>
+      ${ddHTML("tx-cat", [{ v: "", label: "Без категории" }, ...typeCats.map((c) => ({ v: String(c.id), label: `${esc(c.icon)} ${esc(c.name)}` }))], "")}
+      <button type="submit" class="primary">${type === "income" ? "Добавить доход" : "Добавить расход"}</button>
+      ${type === "expense" ? '<button type="button" id="tx-manage-tpl" class="ghost">⚙️ Управление шаблонами</button>' : ""}
+    </form>`;
+  $("#sheet").classList.remove("hidden");
+  $$("#sheet-content [data-tpl]").forEach((b) => b.addEventListener("click", () => {
+    const t = (state.templates || []).find((x) => String(x.id) === b.dataset.tpl);
+    if (!t) return;
+    $("#tx-amount").value = (t.amount / 100).toFixed(2);
+    $("#tx-comment").value = t.title || "";
+    if (t.category_id) ddSet("tx-cat", String(t.category_id));
+  }));
+  $("#tx-manage-tpl")?.addEventListener("click", openTemplatesManageSheet);
+  $("#tx-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const catId = parseInt(ddValue("tx-cat"), 10);
+    await api("/api/transactions", {
+      method: "POST",
+      body: JSON.stringify({
+        amount: parseFloat($("#tx-amount").value),
+        comment: $("#tx-comment").value,
+        type,
+        category_id: Number.isNaN(catId) ? null : catId,
+      }),
+    });
+    $("#sheet").classList.add("hidden");
+    haptic("medium"); toast("Добавлено");
+    state.txPage = 0;
+    await renderFinance();
+  });
+}
+
 /* --------------------------- Лимиты и шаблоны --------------------------- */
 
 function renderLimits(limits) {
@@ -759,11 +860,8 @@ function renderLimits(limits) {
 }
 
 function renderTemplates(templates) {
+  // Блок «Быстрые шаблоны» убран с экрана — шаблоны показываются чипами внутри формы добавления.
   state.templates = templates;
-  $("#templates").innerHTML = templates.length
-    ? templates.map((t) => `<button class="chip" data-tpl="${t.id}">${esc(t.icon)} ${esc(t.title)} · ${fmt(t.amount)}</button>`).join("")
-    : '<div class="muted">Нет шаблонов. Добавьте частые траты для ввода одним тапом.</div>';
-  $$("#templates [data-tpl]").forEach((b) => b.addEventListener("click", () => useTemplate(Number(b.dataset.tpl))));
 }
 
 async function useTemplate(id) {
@@ -819,12 +917,11 @@ function openCategorySheet(cat = null) {
       <label>Название
         <input id="cat-name" type="text" value="${esc(c.name || "")}" required>
       </label>
-      <label>Тип
-        <select id="cat-type">
-          <option value="expense">Расход</option>
-          <option value="income">Доход</option>
-        </select>
-      </label>
+      <div class="field-label">Тип</div>
+      ${segHTML("cat-type", [
+        { v: "expense", label: "Расход" },
+        { v: "income", label: "Доход" },
+      ], c.type || "expense")}
       <div class="field-label">Иконка</div>
       <div class="icon-picker">
         ${ICONS.map((ic) => `<button type="button" class="icon-opt${ic === chosenIcon ? " active" : ""}" data-icon="${ic}">${ic}</button>`).join("")}
@@ -838,8 +935,6 @@ function openCategorySheet(cat = null) {
       <button type="submit" class="primary">${isEdit ? "Сохранить" : "Создать"}</button>
     </form>`;
   $("#sheet").classList.remove("hidden");
-  const typeSel = $("#cat-type");
-  typeSel.value = c.type || "expense";
   $$("#cat-form .icon-opt").forEach((b) => b.addEventListener("click", () => {
     chosenIcon = b.dataset.icon;
     $$("#cat-form .icon-opt").forEach((x) => x.classList.toggle("active", x === b));
@@ -849,7 +944,7 @@ function openCategorySheet(cat = null) {
     const limitRaw = $("#cat-limit").value;
     const payload = {
       name: $("#cat-name").value,
-      type: typeSel.value,
+      type: segValue("cat-type"),
       icon: chosenIcon,
       keywords: $("#cat-keywords").value,
       monthly_limit: limitRaw === "" ? null : parseFloat(limitRaw),
@@ -902,11 +997,8 @@ async function openTemplateSheet() {
       <label>Сумма, ₽
         <input id="tpl-amount" type="number" step="0.01" min="0.01" required>
       </label>
-      <label>Категория
-        <select id="tpl-cat">
-          ${cats.map((c) => `<option value="${c.id}">${esc(c.icon)} ${esc(c.name)}</option>`).join("")}
-        </select>
-      </label>
+      <div class="field-label">Категория</div>
+      ${ddHTML("tpl-cat", cats.map((c) => ({ v: String(c.id), label: `${esc(c.icon)} ${esc(c.name)}` })), cats[0] ? String(cats[0].id) : "")}
       <div class="field-label">Иконка</div>
       <div class="icon-picker">
         ${ICONS.map((ic) => `<button type="button" class="icon-opt${ic === chosenIcon ? " active" : ""}" data-icon="${ic}">${ic}</button>`).join("")}
@@ -920,7 +1012,7 @@ async function openTemplateSheet() {
   }));
   $("#tpl-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const catId = parseInt($("#tpl-cat").value, 10);
+    const catId = parseInt(ddValue("tpl-cat"), 10);
     await api("/api/templates", {
       method: "POST",
       body: JSON.stringify({
@@ -1219,6 +1311,77 @@ function openHabitActionsSheet(h) {
   }));
 }
 
+/* --------------------------- UI-контролы (замена нативных <select>) --------------------------- */
+
+// Сегмент-контрол: ряд кнопок для 2–3 вариантов.
+function segHTML(id, options, current) {
+  return `<div class="seg" id="${id}">${options.map((o) =>
+    `<button type="button" class="seg-opt${String(o.v) === String(current) ? " active" : ""}" data-val="${o.v}">${o.label}</button>`
+  ).join("")}</div>`;
+}
+function segValue(id) {
+  const el = document.querySelector(`#${id} .seg-opt.active`);
+  return el ? el.dataset.val : "";
+}
+function segSet(id, val) {
+  const root = document.getElementById(id);
+  if (!root) return;
+  root.querySelectorAll(".seg-opt").forEach((x) => x.classList.toggle("active", x.dataset.val === String(val)));
+}
+function segInit(id, onChange) {
+  const root = document.getElementById(id);
+  if (!root) return;
+  root.querySelectorAll(".seg-opt").forEach((b) => b.addEventListener("click", () => {
+    root.querySelectorAll(".seg-opt").forEach((x) => x.classList.toggle("active", x === b));
+    if (onChange) onChange(b.dataset.val);
+  }));
+}
+
+// Кастомный дропдаун: стилизованный список для длинных наборов (шаблоны, таймзоны).
+function ddHTML(id, options, current) {
+  const cur = options.find((o) => String(o.v) === String(current)) || options[0] || { label: "" };
+  return `<div class="dd" id="${id}" data-value="${current}">
+    <button type="button" class="dd-toggle"><span class="dd-label">${cur.label}</span><span class="dd-caret">▾</span></button>
+    <div class="dd-menu hidden">
+      ${options.map((o) => `<button type="button" class="dd-opt${String(o.v) === String(current) ? " active" : ""}" data-val="${o.v}">${o.label}</button>`).join("")}
+    </div>
+  </div>`;
+}
+function ddValue(id) {
+  const el = document.getElementById(id);
+  return el ? el.dataset.value : "";
+}
+function ddSet(id, val) {
+  const root = document.getElementById(id);
+  if (!root) return;
+  root.dataset.value = val;
+  const opt = root.querySelector(`.dd-opt[data-val="${val}"]`);
+  if (opt) {
+    root.querySelector(".dd-label").textContent = opt.textContent;
+    root.querySelectorAll(".dd-opt").forEach((x) => x.classList.toggle("active", x === opt));
+  }
+}
+function ddInit(id, onChange) {
+  const root = document.getElementById(id);
+  if (!root) return;
+  const toggle = root.querySelector(".dd-toggle");
+  const menu = root.querySelector(".dd-menu");
+  const label = root.querySelector(".dd-label");
+  toggle.addEventListener("click", (e) => {
+    e.stopPropagation();
+    document.querySelectorAll("#sheet-content .dd-menu").forEach((m) => { if (m !== menu) m.classList.add("hidden"); });
+    menu.classList.toggle("hidden");
+  });
+  menu.querySelectorAll(".dd-opt").forEach((b) => b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    root.dataset.value = b.dataset.val;
+    label.textContent = b.textContent;
+    menu.querySelectorAll(".dd-opt").forEach((x) => x.classList.toggle("active", x === b));
+    menu.classList.add("hidden");
+    if (onChange) onChange(b.dataset.val);
+  }));
+}
+
 async function openHabitSheet(habit = null, kindArg = "habit") {
   const h = habit || {};
   const isEdit = !!habit;
@@ -1250,13 +1413,12 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
         ${ICONS.map((ic) => `<button type="button" class="icon-opt${ic === chosenIcon ? " active" : ""}" data-icon="${ic}">${ic}</button>`).join("")}
       </div>`;
   const partOfDayField = `
-      <label>Когда отмечать
-        <select id="hb-part">
-          <option value="anytime">В любое время</option>
-          <option value="morning">Утро (в утреннем брифинге)</option>
-          <option value="evening">Вечер (в вечернем чек-ине)</option>
-        </select>
-      </label>`;
+      <div class="field-label">Когда отмечать</div>
+      ${segHTML("hb-part", [
+        { v: "anytime", label: "Любое" },
+        { v: "morning", label: "Утро" },
+        { v: "evening", label: "Вечер" },
+      ], h.part_of_day || "anytime")}`;
   const weekdaysField = `
       <div class="field-label">Дни недели</div>
       <div class="weekday-picker">
@@ -1272,13 +1434,12 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
   let body = titleField + iconField;
   if (isHabit) {
     body += `
-      <label>Тип
-        <select id="hb-type">
-          <option value="boolean">Да / Нет</option>
-          <option value="counter">Счётчик (цель за день)</option>
-          <option value="avoid">Избегать (негативная)</option>
-        </select>
-      </label>
+      <div class="field-label">Тип</div>
+      ${segHTML("hb-type", [
+        { v: "boolean", label: "Да / Нет" },
+        { v: "counter", label: "Счётчик" },
+        { v: "avoid", label: "Избегать" },
+      ], h.habit_type || "boolean")}
       <div id="hb-counter" class="col">
         <label>Цель за день
           <input id="hb-target" type="number" min="1" value="${h.target_value || 1}">
@@ -1288,12 +1449,11 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
         </label>
       </div>
       ${partOfDayField}
-      <label>Расписание
-        <select id="hb-schedule">
-          <option value="daily">По дням недели</option>
-          <option value="weekly_target">N раз в неделю</option>
-        </select>
-      </label>
+      <div class="field-label">Расписание</div>
+      ${segHTML("hb-schedule", [
+        { v: "daily", label: "По дням недели" },
+        { v: "weekly_target", label: "N раз в неделю" },
+      ], h.schedule_type || "daily")}
       <div id="hb-daily" class="col">${weekdaysField}</div>
       <label id="hb-weekly" class="hidden">Сколько раз в неделю
         <input id="hb-weekly-val" type="number" min="1" max="7" value="${typeof h.schedule_value === "number" ? h.schedule_value : 3}">
@@ -1326,12 +1486,11 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
       </div>`;
   } else if (isRecurring) {
     body += `${partOfDayField}
-      <label>Расписание
-        <select id="hb-schedule">
-          <option value="daily">По дням недели</option>
-          <option value="monthly">Раз в месяц</option>
-        </select>
-      </label>
+      <div class="field-label">Расписание</div>
+      ${segHTML("hb-schedule", [
+        { v: "daily", label: "По дням недели" },
+        { v: "monthly", label: "Раз в месяц" },
+      ], h.schedule_type === "monthly" ? "monthly" : "daily")}
       <div id="hb-daily" class="col">${weekdaysField}</div>
       <label id="hb-monthly" class="hidden">День месяца
         <input id="hb-monthly-day" type="number" min="1" max="31" value="${monthlyDay}">
@@ -1350,12 +1509,8 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
     <form id="habit-form" class="col">
       ${!isEdit ? '<button type="button" class="sheet-back" id="hb-back">‹ Назад</button>' : ""}
       ${(!isEdit && isHabit && templates.length) ? `
-      <label>Из шаблона
-        <select id="hb-template">
-          <option value="">— начать с нуля —</option>
-          ${templates.map((t, i) => `<option value="${i}">${esc(t.icon)} ${esc(t.title)}</option>`).join("")}
-        </select>
-      </label>` : ""}
+      <div class="field-label">Из шаблона</div>
+      ${ddHTML("hb-template", [{ v: "", label: "— начать с нуля —" }, ...templates.map((t, i) => ({ v: String(i), label: `${esc(t.icon)} ${esc(t.title)}` }))], "")}` : ""}
       ${body}
       <button type="submit" class="primary">${isEdit ? "Сохранить" : (submitLabels[kind] || "Создать")}</button>
     </form>`;
@@ -1382,39 +1537,35 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
   }));
 
   if (isHabit) {
-    const typeSel = $("#hb-type");
-    typeSel.value = h.habit_type || "boolean";
-    const schedSel = $("#hb-schedule");
-    schedSel.value = h.schedule_type || "daily";
-    $("#hb-part").value = h.part_of_day || "anytime";
     const syncType = () => {
-      $("#hb-counter").classList.toggle("hidden", typeSel.value !== "counter");
-      $("#hb-remind-goal").classList.toggle("hidden", typeSel.value !== "counter");
+      const t = segValue("hb-type");
+      $("#hb-counter").classList.toggle("hidden", t !== "counter");
+      $("#hb-remind-goal").classList.toggle("hidden", t !== "counter");
     };
     const syncSched = () => {
-      $("#hb-daily").classList.toggle("hidden", schedSel.value !== "daily");
-      $("#hb-weekly").classList.toggle("hidden", schedSel.value !== "weekly_target");
+      const s = segValue("hb-schedule");
+      $("#hb-daily").classList.toggle("hidden", s !== "daily");
+      $("#hb-weekly").classList.toggle("hidden", s !== "weekly_target");
     };
+    segInit("hb-type", syncType);
+    segInit("hb-schedule", syncSched);
     syncType(); syncSched();
-    typeSel.addEventListener("change", syncType);
-    schedSel.addEventListener("change", syncSched);
 
     // Предзаполнение формы из шаблона.
     const applyTemplate = (t) => {
       if (!t) return;
       $("#hb-title").value = t.title || "";
       setIcon(t.icon || chosenIcon);
-      typeSel.value = t.habit_type || "boolean";
+      segSet("hb-type", t.habit_type || "boolean");
       $("#hb-target").value = t.target_value || 1;
       $("#hb-unit").value = t.unit || "";
-      schedSel.value = t.schedule_type || "daily";
-      if (schedSel.value === "weekly_target") $("#hb-weekly-val").value = t.schedule_value || 3;
+      segSet("hb-schedule", t.schedule_type || "daily");
+      if (segValue("hb-schedule") === "weekly_target") $("#hb-weekly-val").value = t.schedule_value || 3;
       else setWeekdays(t.schedule_value);
       syncType(); syncSched();
     };
-    const tplSel = $("#hb-template");
-    if (tplSel) tplSel.addEventListener("change", (e) => {
-      applyTemplate(e.target.value === "" ? null : templates[Number(e.target.value)]);
+    ddInit("hb-template", (val) => {
+      applyTemplate(val === "" ? null : templates[Number(val)]);
     });
 
     // Напоминания: генератор «N раз в день + окно», пресеты и ручное добавление.
@@ -1455,15 +1606,13 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
   } else {
     // Периодическая и разовая задача: одно напоминание в конкретное время.
     if (isRecurring) {
-      $("#hb-part").value = h.part_of_day || "anytime";
-      const schedSel = $("#hb-schedule");
-      schedSel.value = h.schedule_type === "monthly" ? "monthly" : "daily";
       const syncSched = () => {
-        $("#hb-daily").classList.toggle("hidden", schedSel.value !== "daily");
-        $("#hb-monthly").classList.toggle("hidden", schedSel.value !== "monthly");
+        const s = segValue("hb-schedule");
+        $("#hb-daily").classList.toggle("hidden", s !== "daily");
+        $("#hb-monthly").classList.toggle("hidden", s !== "monthly");
       };
+      segInit("hb-schedule", syncSched);
       syncSched();
-      schedSel.addEventListener("change", syncSched);
     }
     const onBox = $("#hb-single-on");
     const timeWrap = $("#hb-single-time-wrap");
@@ -1478,16 +1627,16 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
     e.preventDefault();
     const payload = { title: $("#hb-title").value, icon: chosenIcon, kind };
     if (isHabit) {
-      const typeSel = $("#hb-type");
-      payload.habit_type = typeSel.value;
-      if (typeSel.value === "counter") {
+      const habitType = segValue("hb-type");
+      payload.habit_type = habitType;
+      if (habitType === "counter") {
         payload.target_value = parseInt($("#hb-target").value, 10) || 1;
         payload.unit = $("#hb-unit").value;
       }
-      payload.part_of_day = $("#hb-part").value;
-      const schedSel = $("#hb-schedule");
-      payload.schedule_type = schedSel.value;
-      payload.schedule_value = schedSel.value === "daily"
+      payload.part_of_day = segValue("hb-part");
+      const schedType = segValue("hb-schedule");
+      payload.schedule_type = schedType;
+      payload.schedule_value = schedType === "daily"
         ? (selectedWd.length ? selectedWd : [0, 1, 2, 3, 4, 5, 6])
         : (parseInt($("#hb-weekly-val").value, 10) || 1);
       const pendingRemind = ($("#hb-remind-input")?.value || "").trim();
@@ -1507,9 +1656,8 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
         payload.schedule_type = "once";
         payload.schedule_value = ($("#hb-date")?.value) || todayISO();
       } else {
-        payload.part_of_day = $("#hb-part")?.value || "anytime";
-        const schedSel = $("#hb-schedule");
-        if (schedSel && schedSel.value === "monthly") {
+        payload.part_of_day = segValue("hb-part");
+        if (segValue("hb-schedule") === "monthly") {
           payload.schedule_type = "monthly";
           payload.schedule_value = Math.min(Math.max(parseInt($("#hb-monthly-day")?.value, 10) || 1, 1), 31);
         } else {
@@ -1625,12 +1773,11 @@ function openRecurringSheet() {
       <label>День месяца (1–31)
         <input id="rec-day" type="number" min="1" max="31" value="1">
       </label>
-      <label>Тип
-        <select id="rec-type">
-          <option value="expense">Расход</option>
-          <option value="income">Доход</option>
-        </select>
-      </label>
+      <div class="field-label">Тип</div>
+      ${segHTML("rec-type", [
+        { v: "expense", label: "Расход" },
+        { v: "income", label: "Доход" },
+      ], "expense")}
       <button type="submit" class="primary">Добавить</button>
     </form>`;
   $("#sheet").classList.remove("hidden");
@@ -1642,7 +1789,7 @@ function openRecurringSheet() {
         title: $("#rec-title").value,
         amount: parseFloat($("#rec-amount").value),
         day_of_month: parseInt($("#rec-day").value, 10) || 1,
-        type: $("#rec-type").value,
+        type: segValue("rec-type"),
       }),
     });
     $("#sheet").classList.add("hidden");
@@ -1796,27 +1943,22 @@ function renderWeight(items) {
 
 async function openNutritionAddSheet() {
   const products = await api("/api/nutrition/products");
-  const options = products.map((p) =>
-    `<option value="${p.id}" data-cal="${p.calories}" data-p="${p.protein}" data-f="${p.fat}" data-c="${p.carbs}">${esc(p.name)}</option>`
-  ).join("");
   $("#sheet-title").textContent = "Добавить еду";
   $("#sheet-content").innerHTML = `
     <form id="nut-form" class="col">
-      <label>Из справочника
-        <select id="nut-product"><option value="">— выбрать —</option>${options}</select>
-      </label>
+      <div class="field-label">Из справочника</div>
+      ${ddHTML("nut-product", [{ v: "", label: "— выбрать —" }, ...products.map((p) => ({ v: String(p.id), label: esc(p.name) }))], "")}
       <label>Название
         <input id="nut-name" type="text" placeholder="Напр. Овсянка" required>
       </label>
-      <label>Приём пищи
-        <select id="nut-meal">
-          <option value="breakfast">Завтрак</option>
-          <option value="lunch">Обед</option>
-          <option value="dinner">Ужин</option>
-          <option value="snack">Перекус</option>
-          <option value="other">Прочее</option>
-        </select>
-      </label>
+      <div class="field-label">Приём пищи</div>
+      ${segHTML("nut-meal", [
+        { v: "breakfast", label: "Завтрак" },
+        { v: "lunch", label: "Обед" },
+        { v: "dinner", label: "Ужин" },
+        { v: "snack", label: "Перекус" },
+        { v: "other", label: "Прочее" },
+      ], "breakfast")}
       <label>Вес, г
         <input id="nut-weight" type="number" step="1" min="0" value="">
       </label>
@@ -1833,17 +1975,18 @@ async function openNutritionAddSheet() {
   $("#sheet").classList.remove("hidden");
 
   const applyProduct = () => {
-    const opt = $("#nut-product").selectedOptions[0];
-    if (!opt || !opt.value) return;
+    const id = ddValue("nut-product");
+    const p = products.find((x) => String(x.id) === id);
+    if (!p) return;
     const weight = parseFloat($("#nut-weight").value) || 0;
     const factor = weight > 0 ? weight / 100 : 1;
-    $("#nut-name").value = opt.textContent;
-    $("#nut-cal").value = Math.round(parseFloat(opt.dataset.cal) * factor);
-    $("#nut-p").value = (parseFloat(opt.dataset.p) * factor).toFixed(1);
-    $("#nut-f").value = (parseFloat(opt.dataset.f) * factor).toFixed(1);
-    $("#nut-c").value = (parseFloat(opt.dataset.c) * factor).toFixed(1);
+    $("#nut-name").value = p.name;
+    $("#nut-cal").value = Math.round(p.calories * factor);
+    $("#nut-p").value = (p.protein * factor).toFixed(1);
+    $("#nut-f").value = (p.fat * factor).toFixed(1);
+    $("#nut-c").value = (p.carbs * factor).toFixed(1);
   };
-  $("#nut-product").addEventListener("change", applyProduct);
+  ddInit("nut-product", applyProduct);
   $("#nut-weight").addEventListener("input", applyProduct);
 
   $("#nut-form").addEventListener("submit", async (e) => {
@@ -1852,7 +1995,7 @@ async function openNutritionAddSheet() {
       method: "POST",
       body: JSON.stringify({
         name: $("#nut-name").value,
-        meal: $("#nut-meal").value,
+        meal: segValue("nut-meal"),
         weight: parseFloat($("#nut-weight").value) || 0,
         calories: parseFloat($("#nut-cal").value) || 0,
         protein: parseFloat($("#nut-p").value) || 0,
@@ -2091,12 +2234,11 @@ function openDebtSheet() {
       <label>Сумма, ₽
         <input id="debt-amount" type="number" step="0.01" min="0.01" required>
       </label>
-      <label>Направление
-        <select id="debt-dir">
-          <option value="owed_to_me">Мне должны</option>
-          <option value="i_owe">Я должен</option>
-        </select>
-      </label>
+      <div class="field-label">Направление</div>
+      ${segHTML("debt-dir", [
+        { v: "owed_to_me", label: "Мне должны" },
+        { v: "i_owe", label: "Я должен" },
+      ], "owed_to_me")}
       <label>Срок (необязательно)
         <input id="debt-due" type="date">
       </label>
@@ -2113,7 +2255,7 @@ function openDebtSheet() {
       body: JSON.stringify({
         counterparty: $("#debt-who").value,
         amount: parseFloat($("#debt-amount").value),
-        direction: $("#debt-dir").value,
+        direction: segValue("debt-dir"),
         due_date: $("#debt-due").value || null,
         note: $("#debt-note").value,
       }),
@@ -2206,9 +2348,10 @@ function setupHandlers() {
   $("#habits-month-nav [data-calnext]")?.addEventListener("click", () => shiftCal(1));
   $("#add-habit-btn").addEventListener("click", openQuickActionsSheet);
   $("#tasks-btn")?.addEventListener("click", openTasksManageSheet);
-  $("#manage-recurring-btn").addEventListener("click", openRecurringManageSheet);
+  // Закрытие кастомных дропдаунов по клику вне меню.
+  document.addEventListener("click", () => $$("#sheet-content .dd-menu").forEach((m) => m.classList.add("hidden")));
   $("#manage-categories-btn").addEventListener("click", openCategoriesSheet);
-  $("#manage-templates-btn").addEventListener("click", openTemplatesManageSheet);
+  $("#finance-add-btn")?.addEventListener("click", openFinanceQuickActionsSheet);
   $("#nutrition-add-btn").addEventListener("click", openNutritionAddSheet);
   $("#nutrition-targets-btn").addEventListener("click", openNutritionTargetsSheet);
   $("#water-add-250").addEventListener("click", () => addWater(250));
@@ -2218,20 +2361,6 @@ function setupHandlers() {
   $("#manage-products-btn").addEventListener("click", openProductsManageSheet);
   $("#manage-debts-btn").addEventListener("click", openDebtsManageSheet);
   $("#manage-users-btn").addEventListener("click", openUsersManageSheet);
-  $("#tx-more-btn").addEventListener("click", () => { state.txLimit += 50; renderFinance(); });
-
-  $("#quick-add").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const amount = parseFloat($("#qa-amount").value);
-    if (!amount) return;
-    await api("/api/transactions", {
-      method: "POST",
-      body: JSON.stringify({ amount, comment: $("#qa-comment").value, type: $("#qa-type").value }),
-    });
-    $("#qa-amount").value = ""; $("#qa-comment").value = "";
-    haptic("medium"); toast("Операция добавлена");
-    await renderFinance();  // сразу обновляем диаграмму, прогноз и ленту
-  });
 
   $("#export-btn").addEventListener("click", async () => {
     const month = new Date().toISOString().slice(0, 7);

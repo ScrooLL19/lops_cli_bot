@@ -463,6 +463,77 @@ button.danger { color: var(--danger); }
 .switch-row input[type="checkbox"]:checked { background: rgba(63, 185, 80, .28); border-color: var(--success); }
 .switch-row input[type="checkbox"]:checked::after { transform: translateX(20px); background: var(--success); }
 
+/* Сегмент-контрол (замена нативного select для 2–3 вариантов) */
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg-opt {
+  flex: 1 1 auto; min-width: 64px;
+  padding: 9px 8px;
+  font-size: 13px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.2;
+}
+.seg-opt.active { background: rgba(47, 129, 247, .15); border-color: var(--accent); color: var(--text); }
+
+/* Кастомный дропдаун (замена нативного select для длинных списков) */
+.dd { position: relative; }
+.dd-toggle {
+  width: 100%;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px 12px;
+  font-size: 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  text-align: left;
+}
+.dd-caret { color: var(--muted); flex: 0 0 auto; }
+.dd-menu {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0;
+  z-index: 6;
+  max-height: 240px; overflow-y: auto;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .5);
+}
+.dd-opt {
+  display: block; width: 100%;
+  padding: 8px 10px;
+  font-size: 14px;
+  background: none; border: none; border-radius: 8px;
+  color: var(--text); text-align: left;
+}
+.dd-opt.active { background: rgba(47, 129, 247, .15); color: var(--accent-2); }
+.dd-opt:active { background: var(--border); }
+
+/* Плавающая кнопка (FAB) — как «＋» на вкладке «Привычки» */
+.fab {
+  position: fixed;
+  right: 20px;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  width: 56px; height: 56px; min-width: 56px; min-height: 56px;
+  padding: 0; border: none; border-radius: 50%;
+  background: var(--success); color: #04160a;
+  font-size: 28px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, .45);
+  z-index: 26;
+}
+.fab:active { background: #34a853; }
+@media (min-width: 584px) { .fab { right: calc((100vw - 560px) / 2 + 20px); } }
+#tab-finance { padding-bottom: 96px; }
+
+/* Пагинация списка */
+.pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 8px; }
+.pager .mini { min-width: 44px; }
+.pager .mini[disabled] { opacity: .4; }
+
 /* Заголовок карточки с компактной кнопкой */
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .card-head h2 { margin: 0; }

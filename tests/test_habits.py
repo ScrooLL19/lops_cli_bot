@@ -24,6 +24,21 @@ def test_weekly_target_always_scheduled() -> None:
     assert is_scheduled_on(habit, date(2024, 1, 6)) is True
 
 
+def test_monthly_schedule_matches_day() -> None:
+    habit = _habit("monthly", 15)
+    assert is_scheduled_on(habit, date(2024, 3, 15)) is True
+    assert is_scheduled_on(habit, date(2024, 3, 14)) is False
+
+
+def test_monthly_schedule_clamps_to_last_day() -> None:
+    # 31-е число: в коротких месяцах — последний день месяца.
+    habit = _habit("monthly", 31)
+    assert is_scheduled_on(habit, date(2024, 1, 31)) is True
+    assert is_scheduled_on(habit, date(2024, 2, 29)) is True   # високосный февраль
+    assert is_scheduled_on(habit, date(2024, 4, 30)) is True
+    assert is_scheduled_on(habit, date(2024, 2, 28)) is False  # не последний день
+
+
 def test_habit_templates_are_valid() -> None:
     assert len(HABIT_TEMPLATES) >= 5
     for template in HABIT_TEMPLATES:

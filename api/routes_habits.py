@@ -45,6 +45,15 @@ async def habit_templates(_: TelegramUser = Depends(get_current_user)) -> list[d
     return habits.HABIT_TEMPLATES
 
 
+@router.get("/tasks")
+async def list_tasks(user: TelegramUser = Depends(get_current_user)) -> list[dict]:
+    """Разовые и периодические задачи (без привычек) — для экрана управления."""
+    await _ensure(user)
+    return await habits.get_habits(
+        user.id, kinds=(habits.KIND_RECURRING_TASK, habits.KIND_TASK)
+    )
+
+
 @router.post("/habits")
 async def create_habit(payload: HabitIn, user: TelegramUser = Depends(get_current_user)) -> dict:
     await _ensure(user)

@@ -522,6 +522,8 @@ function switchTab(tab) {
   $$(".tab").forEach((el) => el.classList.add("hidden"));
   $(`#tab-${tab}`).classList.remove("hidden");
   $$(".tabbtn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  // Переключатель месяца в шапке виден только на вкладке «Привычки».
+  $("#habits-month-nav")?.classList.toggle("hidden", tab !== "habits");
   haptic("light");
   loadTab(tab);
 }
@@ -2075,8 +2077,8 @@ function setupHandlers() {
     state.calMonth = shiftMonth(base, delta);
     haptic("light"); renderHabits();
   };
-  $("#tab-habits [data-calprev]")?.addEventListener("click", () => shiftCal(-1));
-  $("#tab-habits [data-calnext]")?.addEventListener("click", () => shiftCal(1));
+  $("#habits-month-nav [data-calprev]")?.addEventListener("click", () => shiftCal(-1));
+  $("#habits-month-nav [data-calnext]")?.addEventListener("click", () => shiftCal(1));
   $("#add-habit-btn").addEventListener("click", openQuickActionsSheet);
   $("#manage-recurring-btn").addEventListener("click", openRecurringManageSheet);
   $("#manage-categories-btn").addEventListener("click", openCategoriesSheet);

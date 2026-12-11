@@ -39,7 +39,7 @@ html, body {
   top: 0;
   z-index: 10;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   padding: calc(10px + env(safe-area-inset-top)) 4px 10px;
   background: var(--bg);
@@ -453,7 +453,15 @@ button.danger { color: var(--danger); }
 .hm-line { font-size: 13px; margin-bottom: 8px; }
 
 /* Верхняя панель: дата */
-.topbar b { font-size: 17px; font-weight: 700; }
+.topbar > b { font-size: 17px; font-weight: 700; }
+/* Переключатель месяца в шапке — компактный, чтобы шапка оставалась в одну строку */
+.topbar .cal-nav { margin-left: auto; }
+.topbar .cal-nav .mini {
+  height: 26px; min-height: 26px;
+  padding: 0 6px;
+  font-size: 14px;
+  line-height: 1;
+}
 
 /* Привычки: карточки и единая адаптивная сетка */
 .cal-nav { display: flex; align-items: center; gap: 6px; }
@@ -522,19 +530,6 @@ button.danger { color: var(--danger); }
 .hgrid-cell .hd, .hgrid-cell .hv { font-family: var(--mono); font-weight: 700; color: var(--text); }
 .habit-total { margin-top: 8px; font-size: 12px; color: var(--muted); }
 
-/* Шапка раздела «Привычки»: переключатель месяца справа, липнет под глобальной шапкой */
-.habits-head {
-  position: sticky;
-  top: calc(env(safe-area-inset-top) + 42px);
-  z-index: 9;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  padding: 6px 0;
-  margin-bottom: 4px;
-  background: var(--bg);
-  box-shadow: 0 10px 12px -10px rgba(0, 0, 0, .6);
-}
 #tab-habits { padding-bottom: 96px; }
 
 /* Кнопка «Добавить привычку» — плавающая (FAB) внизу справа, над таббаром */

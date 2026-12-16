@@ -70,7 +70,7 @@ class HabitIn(BaseModel):
     auto_freeze: int = 0
     habit_type: Literal["boolean", "counter", "avoid"] = "boolean"
     target_value: int = 1
-    step_value: int = 10
+    step_value: int = 1
     min_value: int = 0
     unit: str = ""
     schedule_type: Literal["daily", "weekly_target", "monthly", "once"] = "daily"

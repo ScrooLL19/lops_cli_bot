@@ -215,10 +215,11 @@ async def test_avoid_today_done_adds_to_clean_days(db) -> None:
     assert await habits.compute_streak(1, habit) == 11
 
 
-async def test_counter_default_step_is_ten(db) -> None:
+async def test_counter_default_step_is_one(db) -> None:
     await database.get_db().ensure_user(1, "tester", timezone_name="UTC")
     habit_id = await habits.create_habit(
         1, "Тренировка", habit_type=habits.COUNTER, target_value=60, unit="мин"
     )
     habit = await habits.get_habit(1, habit_id)
-    assert int(habit["step_value"]) == 10
+    # Шаг по умолчанию = 1 (например «стаканы» воды); минуты задаются явно.
+    assert int(habit["step_value"]) == 1

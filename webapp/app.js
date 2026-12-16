@@ -1447,6 +1447,9 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
         <label>Единица измерения
           <input id="hb-unit" type="text" value="${esc(h.unit || "")}" placeholder="напр. раз, мл, стр">
         </label>
+        <label>Шаг за одно нажатие
+          <input id="hb-step" type="number" min="1" value="${h.step_value || 1}">
+        </label>
       </div>
       ${partOfDayField}
       <div class="field-label">Расписание</div>
@@ -1559,6 +1562,7 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
       segSet("hb-type", t.habit_type || "boolean");
       $("#hb-target").value = t.target_value || 1;
       $("#hb-unit").value = t.unit || "";
+      $("#hb-step").value = t.step_value || 1;
       segSet("hb-schedule", t.schedule_type || "daily");
       if (segValue("hb-schedule") === "weekly_target") $("#hb-weekly-val").value = t.schedule_value || 3;
       else setWeekdays(t.schedule_value);
@@ -1632,6 +1636,7 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
       if (habitType === "counter") {
         payload.target_value = parseInt($("#hb-target").value, 10) || 1;
         payload.unit = $("#hb-unit").value;
+        payload.step_value = parseInt($("#hb-step").value, 10) || 1;
       }
       payload.part_of_day = segValue("hb-part");
       const schedType = segValue("hb-schedule");

@@ -47,11 +47,18 @@ async def habit_templates(_: TelegramUser = Depends(get_current_user)) -> list[d
 
 @router.get("/tasks")
 async def list_tasks(user: TelegramUser = Depends(get_current_user)) -> list[dict]:
-    """Разовые и периодические задачи (без привычек) — для экрана управления."""
+    """Разовые и периодические задачи (без привычек) — для экрана управления.
+
+    Каждой разовой задаче добавляются поля ``is_done`` / ``is_overdue`` /
+    ``days_overdue`` — фронт по ним раскладывает задачи на активные и «Архив».
+    """
     await _ensure(user)
-    return await habits.get_habits(
+    items = await habits.get_habits(
         user.id, kinds=(habits.KIND_RECURRING_TASK, habits.KIND_TASK)
     )
+    for item in items:
+        item.update(await habits.task_closure(user.id, item))
+    return items
 
 
 @router.post("/habits")

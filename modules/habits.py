@@ -381,6 +381,30 @@ def is_completed(habit: dict, log: dict | None) -> bool:
     return log.get("status") in (STATUS_DONE, STATUS_FROZEN)
 
 
+async def task_closure(user_id: int, item: dict) -> dict:
+    """Состояние разовой задачи для «Архива»: выполнена или просрочена.
+
+    ``is_done`` — есть лог за дату задачи со статусом ``done``/``skipped``;
+    ``is_overdue`` — дата уже прошла, а отметки нет (``days_overdue`` — на сколько
+    дней просрочено). Для привычек и периодических задач — пустое состояние.
+    """
+    if item.get("kind") != KIND_TASK:
+        return {"is_done": False, "is_overdue": False, "days_overdue": 0}
+    due = str(item.get("schedule_value") or "")
+    log = await get_log(item["id"], due) if due else None
+    is_done = bool(log and log.get("status") in (STATUS_DONE, STATUS_SKIPPED))
+    is_overdue = False
+    days_overdue = 0
+    if not is_done and due:
+        try:
+            due_date = date.fromisoformat(due)
+            days_overdue = max(0, (local_date(await _user_tz(user_id)) - due_date).days)
+            is_overdue = days_overdue > 0
+        except ValueError:
+            pass
+    return {"is_done": is_done, "is_overdue": is_overdue, "days_overdue": days_overdue}
+
+
 async def increment_habit(
     user_id: int, habit_id: int, step: int | None = None, log_date: str | None = None
 ) -> dict:

@@ -1701,18 +1701,36 @@ async function openTasksManageSheet() {
   const items = await api("/api/tasks").catch(() => []);
   const recs = items.filter((x) => x.kind === "recurring_task");
   const tasks = items.filter((x) => x.kind === "task");
+  // Разовые задачи делим на активные и «Архив» (выполненные / просроченные).
+  const activeTasks = tasks.filter((x) => !x.is_done && !x.is_overdue);
+  const archivedTasks = tasks.filter((x) => x.is_done || x.is_overdue);
   const row = (it) => `<button class="qa-item" data-task="${it.id}">
       <span class="qa-ic">${it.icon || "📌"}</span>
       <span class="grow"><b>${esc(it.title)}</b><small>${taskScheduleLabel(it)}</small></span>
       <span class="qa-chev">›</span>
     </button>`;
+  const archiveRow = (it) => {
+    const badge = it.is_done
+      ? '<span class="task-badge done">✅ выполнено</span>'
+      : `<span class="task-badge overdue">⏰ просрочено ${it.days_overdue} дн.</span>`;
+    return `<button class="qa-item" data-task="${it.id}">
+      <span class="qa-ic">${it.icon || "📌"}</span>
+      <span class="grow"><b>${esc(it.title)}</b><small>${taskScheduleLabel(it)} · ${badge}</small></span>
+      <span class="qa-chev">›</span>
+    </button>`;
+  };
   $("#sheet-title").textContent = "Задачи и повторения";
   $("#sheet-content").innerHTML = `
     <div class="col">
       ${recs.length ? `<div class="field-label">Периодические задачи</div>${recs.map(row).join("")}` : ""}
-      ${tasks.length ? `<div class="field-label">Разовые задачи</div>${tasks.map(row).join("")}` : ""}
-      ${(!recs.length && !tasks.length) ? '<div class="muted">Задач пока нет. Добавьте их кнопкой ниже.</div>' : ""}
+      ${activeTasks.length ? `<div class="field-label">Разовые задачи</div>${activeTasks.map(row).join("")}` : ""}
+      ${(!recs.length && !activeTasks.length && !archivedTasks.length) ? '<div class="muted">Задач пока нет. Добавьте их кнопкой ниже.</div>' : ""}
       <button class="primary" id="tasks-add-btn">➕ Добавить задачу</button>
+      ${archivedTasks.length ? `
+      <details class="archive">
+        <summary>📦 Архив (${archivedTasks.length})</summary>
+        ${archivedTasks.map(archiveRow).join("")}
+      </details>` : ""}
     </div>`;
   $("#sheet").classList.remove("hidden");
   $("#tasks-add-btn").addEventListener("click", openQuickActionsSheet);

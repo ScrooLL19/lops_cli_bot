@@ -727,3 +727,17 @@ button.danger { color: var(--danger); }
 .qa-item .grow { flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .qa-item small { color: var(--muted); font-size: 12px; line-height: 1.3; }
 .qa-item .qa-chev { color: var(--muted); font-size: 20px; }
+
+/* Архив разовых задач (выполненные / просроченные) */
+.archive { margin-top: 4px; border-top: 1px solid var(--border); padding-top: 8px; }
+.archive > summary {
+  cursor: pointer; list-style: none; color: var(--muted);
+  font-size: 13px; padding: 6px 2px; user-select: none;
+}
+.archive > summary::-webkit-details-marker { display: none; }
+.archive > summary::before { content: "▸ "; }
+.archive[open] > summary::before { content: "▾ "; }
+.archive .qa-item { opacity: .85; }
+.task-badge { font-weight: 600; }
+.task-badge.done { color: var(--success); }
+.task-badge.overdue { color: var(--danger); }

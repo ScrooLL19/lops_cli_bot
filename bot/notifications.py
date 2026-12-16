@@ -121,6 +121,7 @@ async def format_evening_checkin(
 
     lines = ["🌙 <b>Вечерний чек-ин</b>", ""]
     pending: list[dict] = []
+    morning_left = 0
     if checklist:
         for item in checklist:
             log = item.get("log") or {}
@@ -138,14 +139,26 @@ async def format_evening_checkin(
             else:
                 mark = "•"
             progress = f" {value}/{target}" if is_counter else ""
-            lines.append(f"{mark} {item['icon']} {item['title']}{progress}")
+            # Незакрытые пункты, запланированные на утро, помечаем 🌅 — вечером
+            # видно «хвост» с утра (см. matches_part_of_day: вечер показывает всё).
+            from_morning = (
+                (item.get("part_of_day") or habits.ANYTIME) == habits.MORNING
+                and not done
+                and not skipped
+            )
+            prefix = "🌅 " if from_morning else ""
+            lines.append(f"{prefix}{mark} {item['icon']} {item['title']}{progress}")
             if not done and not skipped:
                 pending.append(item)
+                if from_morning:
+                    morning_left += 1
     else:
         lines.append("— Привычек на сегодня нет.")
     lines.append("")
     if pending:
         lines.append(f"Осталось закрыть: <b>{len(pending)}</b>")
+        if morning_left:
+            lines.append(f"🌅 Из них не закрыто с утра: <b>{morning_left}</b>")
     else:
         lines.append("🎉 Все привычки на сегодня закрыты!")
     lines.append("")

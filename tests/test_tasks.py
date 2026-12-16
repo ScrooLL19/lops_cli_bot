@@ -161,3 +161,42 @@ async def test_spending_for_selected_date(db) -> None:
     yest_sum = await finance.spending_for(1, (TODAY - timedelta(days=1)).isoformat())
     assert today_sum["expense"] == 1000
     assert yest_sum["expense"] == 500
+
+
+# --------------------------- состояние задач (архив) ---------------------------
+
+
+async def test_task_closure_active(db) -> None:
+    await _user()
+    hid = await habits.create_habit(1, "Сегодня", kind=habits.KIND_TASK)
+    task = await habits.get_habit(1, hid)
+    state = await habits.task_closure(1, task)
+    assert state == {"is_done": False, "is_overdue": False, "days_overdue": 0}
+
+
+async def test_task_closure_done(db) -> None:
+    await _user()
+    hid = await habits.create_habit(1, "Готово", kind=habits.KIND_TASK)
+    await habits.log_habit(1, hid, TODAY.isoformat(), habits.STATUS_DONE)
+    task = await habits.get_habit(1, hid)
+    state = await habits.task_closure(1, task)
+    assert state["is_done"] is True
+    assert state["is_overdue"] is False
+
+
+async def test_task_closure_overdue(db) -> None:
+    await _user()
+    hid = await habits.create_habit(1, "Просрочена", kind=habits.KIND_TASK, schedule_value=_d(3))
+    task = await habits.get_habit(1, hid)
+    state = await habits.task_closure(1, task)
+    assert state["is_done"] is False
+    assert state["is_overdue"] is True
+    assert state["days_overdue"] == 3
+
+
+async def test_task_closure_recurring_is_empty(db) -> None:
+    await _user()
+    hid = await habits.create_habit(1, "Повтор", kind=habits.KIND_RECURRING_TASK)
+    item = await habits.get_habit(1, hid)
+    state = await habits.task_closure(1, item)
+    assert state == {"is_done": False, "is_overdue": False, "days_overdue": 0}

@@ -1627,6 +1627,10 @@ async function openHabitSheet(habit = null, kindArg = "habit") {
     });
   }
 
+  // «Когда отмечать» (anytime/morning/evening) — сегмент есть у привычек и периодических задач.
+  // Без segInit кнопки не получают обработчик клика и визуально «мертвы».
+  segInit("hb-part");
+
   $("#habit-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const payload = { title: $("#hb-title").value, icon: chosenIcon, kind };

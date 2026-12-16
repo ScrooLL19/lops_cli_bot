@@ -27,6 +27,8 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 #   mor:skip:<habit_id>:<log_date>    (утренний брифинг: пропустить)
 #   rec:pay:<recurring_id>
 #   nut:del:<entry_id>
+#   habit:undo:<habit_id>:<log_date>   (снять отметку из напоминания)
+#   dev:<kind>                         (dev-превью сообщений, только админ)
 
 
 def transaction_actions(transaction_id: int) -> InlineKeyboardMarkup:
@@ -115,11 +117,12 @@ def habit_actions(habit_id: int, log_date: str, is_counter: bool) -> InlineKeybo
 def checkin_keyboard(
     items: list[dict], log_date: str, prefix: str = "chk"
 ) -> InlineKeyboardMarkup | None:
-    """Единая клавиатура чек-ина: блок на каждую незакрытую привычку.
+    """Единая клавиатура чек-ина: по одному ряду на незакрытую привычку.
 
     ``prefix`` — префикс callback (``chk`` — вечерний чек-ин, ``mor`` — утренний
-    брифинг). Первая строка блока — кнопка ``✅ <иконка> <название>`` (отметить
-    выполнение), вторая — действия: ``➕ Шаг`` (только счётчики) и ``⏭ Пропустить``.
+    брифинг). Ряд привычки: кнопка ``✅ <иконка> <название>`` (отметить), затем
+    ``➕`` (только счётчики — шаг) и ``⏭`` (пропустить). Один ряд на привычку —
+    блоки не сливаются в «стену», высота клавиатуры вдвое меньше.
     Возвращает ``None``, если закрывать нечего.
     """
     if not items:
@@ -127,27 +130,27 @@ def checkin_keyboard(
     rows: list[list[InlineKeyboardButton]] = []
     for item in items:
         habit_id = item["id"]
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=f"✅ {item['icon']} {item['title']}",
-                    callback_data=f"{prefix}:done:{habit_id}:{log_date}",
-                )
-            ]
-        )
-        actions: list[InlineKeyboardButton] = []
-        if item.get("habit_type") == "counter":
-            actions.append(
-                InlineKeyboardButton(
-                    text="➕ Шаг", callback_data=f"{prefix}:step:{habit_id}:{log_date}"
-                )
-            )
-        actions.append(
+        title = item["title"] or ""
+        if len(title) > 22:
+            title = title[:21] + "…"
+        row: list[InlineKeyboardButton] = [
             InlineKeyboardButton(
-                text="⏭ Пропустить", callback_data=f"{prefix}:skip:{habit_id}:{log_date}"
+                text=f"✅ {item['icon']} {title}".strip(),
+                callback_data=f"{prefix}:done:{habit_id}:{log_date}",
+            )
+        ]
+        if item.get("habit_type") == "counter":
+            row.append(
+                InlineKeyboardButton(
+                    text="➕", callback_data=f"{prefix}:step:{habit_id}:{log_date}"
+                )
+            )
+        row.append(
+            InlineKeyboardButton(
+                text="⏭", callback_data=f"{prefix}:skip:{habit_id}:{log_date}"
             )
         )
-        rows.append(actions)
+        rows.append(row)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -234,6 +237,27 @@ def debts_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="💰 Баланс", callback_data="nav:balance"),
                 InlineKeyboardButton(text="☀️ Сегодня", callback_data="nav:today"),
             ]
+        ]
+    )
+
+
+def preview_keyboard() -> InlineKeyboardMarkup:
+    """Меню dev-команды ``/preview`` (callback ``dev:<kind>``). Только админ."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="☀️ Утро", callback_data="dev:morning"),
+                InlineKeyboardButton(text="🌙 Вечер", callback_data="dev:evening"),
+            ],
+            [
+                InlineKeyboardButton(text="🔔 Напоминание", callback_data="dev:reminder"),
+                InlineKeyboardButton(text="📅 Платёж", callback_data="dev:recurring"),
+            ],
+            [
+                InlineKeyboardButton(text="📊 Неделя", callback_data="dev:weekly"),
+                InlineKeyboardButton(text="🗄 Бэкап", callback_data="dev:backup"),
+            ],
+            [InlineKeyboardButton(text="✖️ Закрыть", callback_data="dev:close")],
         ]
     )
 

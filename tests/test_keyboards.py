@@ -108,6 +108,26 @@ def test_checkin_keyboard_builds_chk_callbacks() -> None:
     # Кнопка-привычка подписана названием.
     labels = [b.text for b in _buttons(kb)]
     assert "✅ 💧 Пить воду" in labels
+    # Один ряд на привычку (компактная вёрстка без «стены»).
+    assert len(kb.inline_keyboard) == 2
+    # Действия — короткие иконки в том же ряду.
+    assert "➕" in labels
+    assert "⏭" in labels
+
+
+def test_checkin_keyboard_truncates_long_title() -> None:
+    items = [{"id": 1, "icon": "📚", "title": "Очень длинное название привычки", "habit_type": "boolean"}]
+    kb = keyboards.checkin_keyboard(items, "2026-12-10", "mor")
+    assert kb is not None
+    assert len(kb.inline_keyboard) == 1
+    assert kb.inline_keyboard[0][0].text.endswith("…")
+
+
+def test_preview_keyboard_has_dev_callbacks() -> None:
+    cb = _callbacks(keyboards.preview_keyboard())
+    for kind in ("morning", "evening", "reminder", "recurring", "weekly", "backup"):
+        assert f"dev:{kind}" in cb
+    assert "dev:close" in cb
 
 
 def test_checkin_keyboard_morning_prefix() -> None:

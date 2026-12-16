@@ -12,12 +12,19 @@ from datetime import timedelta, timezone
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKeyboardRemove
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    ReplyKeyboardRemove,
+)
 
 from core import access
+from core.config import get_settings
 from core.database import get_db
 from core.logging import get_logger
 from core.timeutil import local_now
@@ -294,6 +301,106 @@ async def cmd_weight(message: Message) -> None:
         await message.answer(f"⚖️ Вес записан: <b>{value:g} кг</b>")
         return
     await message.answer("⚖️ Укажите вес, например <code>/weight 80</code>.")
+
+
+# --------------------------- Dev: превью сообщений (только админ) ---------------------------
+
+_PREVIEW_KINDS = ("morning", "evening", "reminder", "recurring", "weekly", "backup")
+
+
+def _preview_menu_text() -> str:
+    return "🛠 <b>Превью сообщений</b>\nВыберите тип:"
+
+
+def _preview_keyboard_with_menu(kb: InlineKeyboardMarkup | None) -> InlineKeyboardMarkup:
+    """Добавить к превью ряд «⬅️ Меню», чтобы вернуться к выбору типа."""
+    rows = [list(row) for row in (kb.inline_keyboard if kb else [])]
+    rows.append([InlineKeyboardButton(text="⬅️ Меню", callback_data="dev:menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _preview_content(
+    kind: str, user_id: int
+) -> tuple[str, InlineKeyboardMarkup | None]:
+    """Собрать содержимое сообщения для dev-превью (боевые форматтеры, без отправки).
+
+    Намеренно НЕ зовём ``_send_morning``/``_send_evening`` из планировщика: они
+    выставляют ``mark_notified`` и подавили бы реальную отправку за сегодня.
+    """
+    if kind == "morning":
+        return await notifications.format_morning_briefing(user_id)
+    if kind == "evening":
+        return await notifications.format_evening_checkin(user_id)
+    if kind == "weekly":
+        parts = [
+            await notifications.format_weekly_report(user_id),
+            await notifications.format_nutrition_weekly(user_id),
+        ]
+        return "\n\n".join(p for p in parts if p), None
+    if kind == "reminder":
+        habit = next(iter(await habits.get_habits(user_id)), None)
+        if habit is None:
+            return "🔔 Напоминание: (нет привычек для превью)", None
+        log_date = await habits.local_date_str(user_id)
+        text = f"🔔 Напоминание: {habit['icon']} <b>{habit['title']}</b>"
+        kb = keyboards.habit_actions(
+            habit["id"], log_date, habit["habit_type"] == habits.COUNTER
+        )
+        return text, kb
+    if kind == "recurring":
+        items = await finance.upcoming_recurring(user_id, days=3)
+        if not items:
+            return "📅 Напоминание о платеже: (нет ближайших платежей)", None
+        item = items[0]
+        when = "сегодня" if item["days_left"] == 0 else f"через {item['days_left']} дн."
+        text = (
+            f"📅 Напоминание о платеже: <b>{item['title']}</b>\n"
+            f"{finance.format_money(int(item['amount']))} — {when}"
+        )
+        return text, keyboards.recurring_actions(item["id"])
+    # kind == "backup" — подпись файла (сам файл не шлём).
+    return "🗄 Ночной бэкап БД", None
+
+
+@router.message(Command("preview"))
+async def cmd_preview(message: Message, command: CommandObject) -> None:
+    """Dev-превью сообщений бота. Только админ, отправка только в свой чат."""
+    if message.from_user.id != get_settings().admin_id:
+        return
+    await _ensure_user(message)
+    kind = (command.args or "").strip().lower()
+    if kind in _PREVIEW_KINDS:
+        text, kb = await _preview_content(kind, message.from_user.id)
+        await message.answer(text, reply_markup=_preview_keyboard_with_menu(kb))
+        return
+    await message.answer(_preview_menu_text(), reply_markup=keyboards.preview_keyboard())
+
+
+@router.callback_query(F.data.startswith("dev:"))
+async def on_preview(callback: CallbackQuery) -> None:
+    """Переключение типов dev-превью (только админ)."""
+    if callback.from_user.id != get_settings().admin_id:
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    kind = callback.data.split(":", 1)[1]
+    await callback.answer()
+    if callback.message is None:
+        return
+    if kind == "close":
+        await callback.message.edit_reply_markup(reply_markup=None)
+        return
+    if kind == "menu":
+        await callback.message.edit_text(
+            _preview_menu_text(), reply_markup=keyboards.preview_keyboard()
+        )
+        return
+    if kind not in _PREVIEW_KINDS:
+        return
+    text, kb = await _preview_content(kind, callback.from_user.id)
+    try:
+        await callback.message.edit_text(text, reply_markup=_preview_keyboard_with_menu(kb))
+    except TelegramBadRequest:
+        pass
 
 
 def _format_debts(debts: list[dict]) -> str:
@@ -882,6 +989,46 @@ async def on_tx_amount(callback: CallbackQuery, state: FSMContext) -> None:
         )
 
 
+def _reminder_undo_keyboard(habit_id: int, log_date: str) -> InlineKeyboardMarkup:
+    """Клавиатура «↩️ Отменить» после отметки в напоминании."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="↩️ Отменить", callback_data=f"habit:undo:{habit_id}:{log_date}"
+                )
+            ]
+        ]
+    )
+
+
+async def _reminder_state_text(habit: dict | None, log_date: str, action: str) -> str:
+    """Текст напоминания после действия — видимая обратная связь в чате."""
+    icon = habit["icon"] if habit else ""
+    title = habit["title"] if habit else ""
+    label = f"{icon} {title}".strip()
+    if action == "done":
+        return f"✅ <b>Выполнено:</b> {label}".strip()
+    if action == "skip":
+        return f"⏭ <b>Пропущено:</b> {label}".strip()
+    log = await habits.get_log(habit["id"], log_date) if habit else None
+    value = int((log or {}).get("value") or 0)
+    target = int(habit["target_value"] or 1) if habit else 0
+    return f"➕ {label}: <b>{value}/{target}</b>".strip()
+
+
+async def _edit_reminder(
+    callback: CallbackQuery, text: str, kb: InlineKeyboardMarkup
+) -> None:
+    """Отредактировать сообщение-напоминание (устойчиво к «не изменилось»)."""
+    if callback.message is None:
+        return
+    try:
+        await callback.message.edit_text(text, reply_markup=kb)
+    except TelegramBadRequest:
+        pass
+
+
 @router.callback_query(F.data.startswith("habit:done:"))
 async def on_habit_done(callback: CallbackQuery) -> None:
     _, _, habit_id, log_date = callback.data.split(":")
@@ -890,9 +1037,13 @@ async def on_habit_done(callback: CallbackQuery) -> None:
     await habits.log_habit(
         callback.from_user.id, int(habit_id), log_date, habits.STATUS_DONE, value=value
     )
-    await callback.answer("✅ Отмечено")
-    if callback.message:
-        await callback.message.edit_reply_markup(reply_markup=None)
+    title = f"{habit['icon']} {habit['title']}".strip() if habit else ""
+    await callback.answer(f"✅ {title}".strip() or "✅ Отмечено")
+    await _edit_reminder(
+        callback,
+        await _reminder_state_text(habit, log_date, "done"),
+        _reminder_undo_keyboard(int(habit_id), log_date),
+    )
 
 
 @router.callback_query(F.data.startswith("habit:step:"))
@@ -901,23 +1052,65 @@ async def on_habit_step(callback: CallbackQuery) -> None:
     log = await habits.increment_habit(callback.from_user.id, int(habit_id), log_date=log_date)
     habit = await habits.get_habit(callback.from_user.id, int(habit_id))
     unit = habit["unit"] if habit else ""
-    await callback.answer(f"+{habit['step_value'] if habit else 1} {unit} → {log['value']}")
+    await callback.answer(f"➕ {log['value']} {unit}".strip())
+    is_counter = bool(habit and habit["habit_type"] == habits.COUNTER)
+    await _edit_reminder(
+        callback,
+        await _reminder_state_text(habit, log_date, "step"),
+        keyboards.habit_actions(int(habit_id), log_date, is_counter),
+    )
 
 
 @router.callback_query(F.data.startswith("habit:snooze:"))
 async def on_habit_snooze(callback: CallbackQuery) -> None:
+    _, _, habit_id = callback.data.split(":")
+    habit = await habits.get_habit(callback.from_user.id, int(habit_id))
+    log_date = await habits.local_date_str(callback.from_user.id)
+    title = f"{habit['icon']} {habit['title']}".strip() if habit else ""
     await callback.answer("⏰ Отложено на 30 минут", show_alert=False)
+    if habit is not None:
+        await _edit_reminder(
+            callback,
+            f"⏰ <b>Отложено:</b> {title}".strip(),
+            keyboards.habit_actions(
+                int(habit_id), log_date, habit["habit_type"] == habits.COUNTER
+            ),
+        )
 
 
 @router.callback_query(F.data.startswith("habit:skip:"))
 async def on_habit_skip(callback: CallbackQuery) -> None:
     _, _, habit_id, log_date = callback.data.split(":")
+    habit = await habits.get_habit(callback.from_user.id, int(habit_id))
     await habits.log_habit(
         callback.from_user.id, int(habit_id), log_date, habits.STATUS_SKIPPED
     )
-    await callback.answer("⏭ Пропущено")
-    if callback.message:
-        await callback.message.edit_reply_markup(reply_markup=None)
+    title = f"{habit['icon']} {habit['title']}".strip() if habit else ""
+    await callback.answer(f"⏭ {title}".strip() or "⏭ Пропущено")
+    await _edit_reminder(
+        callback,
+        await _reminder_state_text(habit, log_date, "skip"),
+        _reminder_undo_keyboard(int(habit_id), log_date),
+    )
+
+
+@router.callback_query(F.data.startswith("habit:undo:"))
+async def on_habit_undo(callback: CallbackQuery) -> None:
+    """Снять отметку из напоминания и вернуть исходные кнопки."""
+    _, _, habit_id, log_date = callback.data.split(":")
+    await habits.clear_log(callback.from_user.id, int(habit_id), log_date)
+    habit = await habits.get_habit(callback.from_user.id, int(habit_id))
+    await callback.answer("↩️ Отменено")
+    if habit is None:
+        return
+    text = f"🔔 Напоминание: {habit['icon']} <b>{habit['title']}</b>"
+    await _edit_reminder(
+        callback,
+        text,
+        keyboards.habit_actions(
+            int(habit_id), log_date, habit["habit_type"] == habits.COUNTER
+        ),
+    )
 
 
 # --------------------------- Вечерний чек-ин (единое сообщение) ---------------------------

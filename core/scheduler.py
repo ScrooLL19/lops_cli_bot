@@ -56,7 +56,13 @@ async def _send_habit_reminders(bot: Bot, user_id: int, local_dt: datetime) -> N
         key = f"habit:{habit['id']}"
         if not await get_db().mark_notified(user_id, key, f"{period} {local_dt.strftime('%H:%M')}"):
             continue
-        text = f"🔔 Напоминание: {habit['icon']} <b>{habit['title']}</b>"
+        # Прогресс счётчика прямо в тексте — видно контекст до нажатия.
+        progress = ""
+        if habit["habit_type"] == habits.COUNTER:
+            log = await habits.get_log(habit["id"], period)
+            value = int(log["value"]) if log else 0
+            progress = f" ({value}/{int(habit['target_value'] or 1)})"
+        text = f"🔔 Напоминание: {habit['icon']} <b>{habit['title']}</b>{progress}"
         kb = keyboards.habit_actions(habit["id"], period, habit["habit_type"] == habits.COUNTER)
         await _safe_send(bot, user_id, text, kb)
 
@@ -109,7 +115,9 @@ async def _reconcile_spares(user_id: int, period: str) -> None:
 
 
 async def _backup(bot: Bot, period: str) -> None:
-    """Ночной бэкап БД в Telegram (админу)."""
+    """Ночной бэкап БД. В Telegram отправляется только при backup_to_telegram."""
+    if not settings.backup_to_telegram:
+        return
     admin_id = settings.admin_id
     if not admin_id:
         return

@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     morning_time: str = "10:00"
     evening_time: str = "23:00"
     backup_time: str = "03:00"
+    # Слать ночной бэкап БД в чат админу (по умолчанию выключено — бэкап не в чате).
+    backup_to_telegram: bool = False
 
     # --------------------- Обновление (deploy/update.sh) ---------------------
     git_branch: str = "main"

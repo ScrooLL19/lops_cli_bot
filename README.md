@@ -66,6 +66,7 @@ Web-сервер поднимется на `http://localhost:8080`.
 | `DATABASE_PATH` | Путь к БД (по умолчанию data/lops.db) |
 | `LOG_LEVEL` | Уровень логирования (по умолчанию INFO) |
 | `MORNING_TIME` / `EVENING_TIME` / `BACKUP_TIME` | Времена брифинга, чек-ина и бэкапа БД (10:00 / 23:00 / 03:00) |
+| `BACKUP_TO_TELEGRAM` | Слать ночной бэкап БД в чат админу (по умолчанию `false` — без сообщений) |
 | `GIT_BRANCH` / `APP_DIR` | Параметры обновления (для `deploy/update.sh`) |
 | `VISION_ENABLED`, `GIGACHAT_*` | Распознавание по фото: чеки и еда (GigaChat Vision) |
 | `GIGACHAT_TIMEOUT` | Таймаут запроса к GigaChat, сек (по умолчанию 180) |

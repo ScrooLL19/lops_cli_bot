@@ -30,3 +30,10 @@ logs/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Local-only: agent skill, dev docs, backlog, bug log
+.roo/
+plans/
+BACKLOG.md
+BUGS.md
+_probe.py

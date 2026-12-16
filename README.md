@@ -106,7 +106,4 @@ pytest
 
 ## Документация
 
-- [`plans/design-modules.md`](plans/design-modules.md) — детальный дизайн модулей и API.
-- [`plans/architecture.md`](plans/architecture.md) — структура, деплой, обновление.
-- [`plans/dev-plan.md`](plans/dev-plan.md) — приоритезированный план разработки.
-- [`BACKLOG.md`](BACKLOG.md) — принятое, отклонённое и отложенное.
+- [`deploy/README.md`](deploy/README.md) — установка и деплой на сервер.

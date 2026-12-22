@@ -58,6 +58,8 @@ def test_build_command_quick_tunnel() -> None:
     assert "http://127.0.0.1:8080" in cmd
     assert "--protocol" in cmd
     assert "http2" in cmd
+    # IPv4-edge: h2.cftunnel.com (AAAA-only) из РФ недоступен по IPv4.
+    assert cmd[cmd.index("--edge-ip-version") + 1] == "4"
     assert "run" not in cmd
     assert "--token" not in cmd
 
@@ -69,6 +71,7 @@ def test_build_command_named_tunnel_uses_token() -> None:
     assert "--token" in cmd
     assert "secret-token" in cmd
     assert "--url" not in cmd
+    assert cmd[cmd.index("--edge-ip-version") + 1] == "4"
 
 
 def test_binary_asset_name_is_non_empty() -> None:

@@ -8,8 +8,15 @@ main.py обновил кнопку меню бота.
 Особенности:
 - аккаунт/логин Cloudflare не нужен;
 - URL меняется при каждом запуске — кнопка меню переустанавливается на лету;
-- используется ``--protocol http2`` (устойчивее для мобильных WebView, чем QUIC);
-- при сбое cloudflared процесс перезапускается (с небольшим числом попыток);
+- используется ``--protocol http2 --edge-ip-version 4`` (устойчивее для мобильных
+  WebView, чем QUIC; IPv4-адреса ``*.v2.argotunnel.com`` доступны напрямую из РФ,
+  тогда как ``h2.cftunnel.com`` отдаёт только AAAA);
+- при сбое cloudflared процесс перезапускается бесконечно с экспоненциальным
+  backoff (старая схема «5 попыток и капитуляция» оставляла webapp мёртвым до
+  рестарта всего сервиса);
+- watchdog периодически проверяет публичный адрес туннеля через ``/health`` и
+  убивает «зомби-туннель» (процесс жив, соединения мертвы) — цикл перезапуска
+  поднимает его заново, в quick-режиме — с новым URL;
 - вывод cloudflared логируется, а при ненулевом коде выхода — как ошибка.
 """
 
@@ -112,10 +119,17 @@ class QuickTunnel:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.url: str = ""
-        self.max_attempts = 5
+        # Перезапуск бесконечный: пауза растёт от retry_delay до retry_delay_max,
+        # но сбрасывается, если процесс прожил дольше stable_run_sec (единичный сбой).
         self.retry_delay = 10
+        self.retry_delay_max = 300
+        self.stable_run_sec = 120
+        # Watchdog: как часто и сколько подряд неудач терпим перед перезапуском.
+        self.watchdog_interval = 90
+        self.watchdog_failures = 3
         self._proc: asyncio.subprocess.Process | None = None
         self._task: asyncio.Task | None = None
+        self._watchdog: asyncio.Task | None = None
         self._stopping = False
         # Именованный туннель (постоянный адрес): если задан токен Cloudflare,
         # запускаем `cloudflared tunnel run --token ...` вместо Quick Tunnel.
@@ -128,9 +142,23 @@ class QuickTunnel:
 
         Именованный режим (постоянный адрес) включается при заданном
         ``CLOUDFLARE_TUNNEL_TOKEN``; иначе — быстрый туннель со случайным адресом.
+
+        ``--edge-ip-version 4`` обязателен в РФ: ``h2.cftunnel.com`` отдаёт только
+        AAAA (A-записей нет), а ``region*.v2.argotunnel.com:7844`` доступны по IPv4
+        напрямую.
         """
+        edge = self.settings.quick_tunnel_edge_ip_version
         if self._named_token:
-            return [str(binary), "tunnel", "--no-autoupdate", "run", "--token", self._named_token]
+            return [
+                str(binary),
+                "tunnel",
+                "--no-autoupdate",
+                "run",
+                "--edge-ip-version",
+                edge,
+                "--token",
+                self._named_token,
+            ]
         return [
             str(binary),
             "tunnel",
@@ -138,6 +166,8 @@ class QuickTunnel:
             f"http://127.0.0.1:{self.settings.web_port}",
             "--protocol",
             self.settings.quick_tunnel_protocol,
+            "--edge-ip-version",
+            edge,
             "--no-autoupdate",
         ]
 
@@ -153,22 +183,73 @@ class QuickTunnel:
         if binary is None:
             logger.warning("Quick Tunnel пропущен: cloudflared недоступен")
             return
-        for attempt in range(1, self.max_attempts + 1):
+        self._watchdog = asyncio.create_task(self._watchdog_loop())
+        attempt = 0
+        delay = self.retry_delay
+        # Перезапускаем бесконечно: раньше после 5 попыток webapp оставался мёртвым
+        # до рестарта всего сервиса (перебои VPN длились минутами/часами).
+        while not self._stopping:
+            attempt += 1
+            started = time.monotonic()
             code = await self._run_once(binary, on_url)
             if self._stopping:
                 return
+            # Процесс жил долго — сбой считаем единичным, паузу обнуляем;
+            # частые мгновенные смерти разгоняют backoff до retry_delay_max.
+            if time.monotonic() - started > self.stable_run_sec:
+                delay = self.retry_delay
             logger.warning(
-                "cloudflared Quick Tunnel завершился (код %s); перезапуск %d/%d через %d с",
+                "cloudflared Quick Tunnel завершился (код %s); попытка %d, "
+                "перезапуск через %d с",
                 code,
                 attempt,
-                self.max_attempts,
-                self.retry_delay,
+                delay,
             )
             try:
-                await asyncio.sleep(self.retry_delay)
+                await asyncio.sleep(delay)
             except asyncio.CancelledError:
                 return
-        logger.error("Quick Tunnel: исчерпаны попытки запуска cloudflared")
+            delay = min(delay * 2, self.retry_delay_max)
+
+    async def _watchdog_loop(self) -> None:
+        """Лечит «зомби-туннель»: процесс жив, а публичный адрес не отвечает.
+
+        При серии неудач убиваем cloudflared — ``_run`` перезапустит его, и в
+        quick-режиме будет выдан новый рабочий URL (колбэк ``on_url`` обновит
+        кнопку меню).
+        """
+        fails = 0
+        seen_url = ""
+        while not self._stopping:
+            await asyncio.sleep(self.watchdog_interval)
+            if self._stopping:
+                return
+            url, proc = self.url, self._proc
+            if not url or proc is None or proc.returncode is not None:
+                fails = 0
+                continue
+            if url != seen_url:
+                # Свежий адрес: даём warm-up Cloudflare, в этом тике не судим.
+                seen_url = url
+                fails = 0
+                continue
+            if await wait_until_ready(url, timeout=12.0, interval=4.0):
+                fails = 0
+                continue
+            fails += 1
+            logger.warning(
+                "Watchdog: туннель %s не отвечает (%d/%d)",
+                url,
+                fails,
+                self.watchdog_failures,
+            )
+            if fails >= self.watchdog_failures:
+                fails = 0
+                logger.warning("Watchdog: убиваю cloudflared для перезапуска туннеля")
+                try:
+                    proc.terminate()
+                except ProcessLookupError:
+                    pass
 
     async def _run_once(
         self, binary: Path, on_url: Callable[[str], Awaitable[None]]
@@ -221,10 +302,11 @@ class QuickTunnel:
         return code
 
     async def stop(self) -> None:
-        """Остановить туннель и фоновую задачу."""
+        """Остановить туннель и фоновые задачи (основной цикл и watchdog)."""
         self._stopping = True
-        if self._task is not None and not self._task.done():
-            self._task.cancel()
+        for task in (self._task, self._watchdog):
+            if task is not None and not task.done():
+                task.cancel()
         proc, self._proc = self._proc, None
         if proc is not None and proc.returncode is None:
             try:

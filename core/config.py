@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     # URL меняется при каждом запуске — бот обновляет кнопку меню на лету.
     quick_tunnel_enabled: bool = False
     quick_tunnel_protocol: str = "http2"
+    # IPv4-адреса edge (*.v2.argotunnel.com) доступны напрямую из РФ; h2.cftunnel.com
+    # отдаёт только AAAA и через IPv4-канал sing-box недостижим.
+    quick_tunnel_edge_ip_version: str = "4"
     cloudflared_path: str = ""  # пусто = BASE_DIR/cloudflared(.exe)
     # Именованный туннель (постоянный адрес): токен Cloudflare Tunnel.
     # Если задан — cloudflared запускается в режиме `tunnel run --token`,

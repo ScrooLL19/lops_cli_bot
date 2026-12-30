@@ -126,7 +126,7 @@ def _resolvable(host: str) -> bool:
         return False
 
 
-async def wait_dns_ready(url: str, timeout: float = 300.0, interval: float = 5.0) -> bool:
+async def wait_dns_ready(url: str, timeout: float = 420.0, interval: float = 5.0) -> bool:
     """Дождаться, пока адрес туннеля появится в DNS.
 
     Cloudflare регистрирует quick-tunnel-поддомен в DNS с задержкой до

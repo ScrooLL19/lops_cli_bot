@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import platform
 import re
+import socket
 import stat
 import subprocess
 import time
@@ -114,6 +115,39 @@ async def tunnel_healthy_locally(port: int) -> bool:
             return response.status_code == 200
     except Exception:  # noqa: BLE001
         return False
+
+
+def _resolvable(host: str) -> bool:
+    """Есть ли у хоста хотя бы один A/AAAA адрес (без кэша процесса)."""
+    try:
+        socket.getaddrinfo(host, None)
+        return True
+    except OSError:
+        return False
+
+
+async def wait_dns_ready(url: str, timeout: float = 300.0, interval: float = 5.0) -> bool:
+    """Дождаться, пока адрес туннеля появится в DNS.
+
+    Cloudflare регистрирует quick-tunnel-поддомен в DNS с задержкой до
+    нескольких минут после того, как cloudflared уже напечатал URL и поднял
+    control-соединение (наблюдение 2026-12-30: ~6 мин). Без этого кнопка
+    меню ведёт в NXDOMAIN (``ERR_NAME_NOT_RESOLVED`` на клиенте).
+    Резолвим через системный DNS (на плате — статический 77.88.8.8/1.1.1.1).
+    """
+    host = url.split("//", 1)[-1].split("/", 1)[0]
+    if not host:
+        return False
+    loop = asyncio.get_event_loop()
+    waited = 0.0
+    while waited < timeout:
+        if await loop.run_in_executor(None, _resolvable, host):
+            logger.info("DNS туннеля готов: %s", host)
+            return True
+        await asyncio.sleep(interval)
+        waited += interval
+    logger.warning("DNS туннеля %s так и не появился за %.0f с", host, timeout)
+    return False
 
 
 def binary_asset_name() -> str:

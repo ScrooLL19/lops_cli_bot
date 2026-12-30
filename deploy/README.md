@@ -247,7 +247,7 @@ sudo resolvectl flush-caches
 
 Деплой-таргент — Orange Pi 3 LTS (`root@192.168.0.115`), плата живёт по своим
 правилам (полный контекст — репозиторий проекта «Orange Pi», docs/issues.md
-№10/№11). Что нужно знать при обновлении:
+№10–12). Что нужно знать при обновлении:
 
 - **Пользователь сервиса — `tgbot`** (uid 987), а не root/pi: drop-in
   `/etc/systemd/system/lops.service.d/tgbot-user.conf` (`User=tgbot`,
@@ -269,8 +269,16 @@ sudo resolvectl flush-caches
     ходят от root напрямую и работают.
   - Ловушка egress-тестов: `api.ipify.org` стоит на Cloudflare и под `tgbot`
     попадает в CF-исключение (покажет RU, хотя маршрут через VPN верный).
-- **`WEBAPP_URL` в `.env` пуст** (Quick Tunnel сам выдаёт URL; старый
-  MagicDNS-хост `*.ts.net` вне tailnet не резолвится → `ERR_NAME_NOT_RESOLVED`).
+- **Mini App на постоянном адресе вашего домена** (с v0.25.4): режим
+  именованного туннеля — в `.env` заданы `CLOUDFLARED_TUNNEL_TOKEN` (**с D**,
+  pydantic-поле `cloudflared_tunnel_token`) и
+  `WEBAPP_URL=https://<поддомен.вашдомен.тлд>`; ingress — `/etc/cloudflared/config.yml`
+  (`<поддомен> → http://localhost:8080`, `protocol: http2`). Туннели создаются
+  `cloudflared tunnel login/create/route dns` (для домена .ru/.рф — без
+  верификации аккаунта; делегирование NS — 10–60 мин). **Quick Tunnel — только
+  fallback** (если токен пуст, тогда `WEBAPP_URL` держат пустым; MagicDNS
+  `*.ts.net` вне tailnet не резолвится → `ERR_NAME_NOT_RESOLVED`).
+  Реальные имена туннелей/серверов/бэкапов — в рабочих заметках, не в git.
 - **DNS платы статический** (`/etc/resolv.conf`: 77.88.8.8, 1.1.1.1;
   systemd-resolved выключен намеренно) — рекомендации §«не резолвится» про
   resolved drop-in к плате не применяются.
@@ -281,6 +289,9 @@ sudo resolvectl flush-caches
   `git checkout -- main.py core/tunnel.py` (или `reset --hard origin/main`)
   и только потом тянуть.
 - Быстрая проверка связки после деплоя: `systemctl is-active lops zapret-yt
-  tgbot-route`, TG-проба выше, `/health` локально = 200, в `logs/lops.log` —
-  «Кнопка меню установлена: https://<...>.trycloudflare.com» (ставится за
-  ~10 с — проверка готовности идёт по внутренним признакам, см. §4 Вариант D).
+  tgbot-route`, TG-проба выше, `/health` локально = 200, `ss -tn | grep -c
+  ':7844'` ≥ 1 (cloudflared к эджу), в `logs/lops.log` — «Кнопка меню
+  установлена: https://<поддомен>» (в named-режиме ставится сразу при
+  старте; для quick — за ~10 с, готовность по внутренним признакам, §4
+  Вариант D). Наружная проверка после делегирования NS: `curl -4 -so
+  /dev/null -w '%{http_code}' https://<поддомен>/health` = 200.

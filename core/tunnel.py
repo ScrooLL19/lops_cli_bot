@@ -216,7 +216,7 @@ class QuickTunnel:
         """Команда запуска cloudflared: именованный туннель или Quick Tunnel.
 
         Именованный режим (постоянный адрес) включается при заданном
-        ``CLOUDFLARE_TUNNEL_TOKEN``; иначе — быстрый туннель со случайным адресом.
+        ``CLOUDFLARED_TUNNEL_TOKEN``; иначе — быстрый туннель со случайным адресом.
 
         ``--edge-ip-version 4`` обязателен в РФ: ``h2.cftunnel.com`` отдаёт только
         AAAA (A-записей нет), а ``region*.v2.argotunnel.com:7844`` доступны по IPv4
@@ -224,13 +224,16 @@ class QuickTunnel:
         """
         edge = self.settings.quick_tunnel_edge_ip_version
         if self._named_token:
+            # ВАЖНО: --no-autoupdate и --edge-ip-version — опции уровня `tunnel`
+            # (до `run`); --token — опция сабкоманды `run`. Неверный порядок
+            # даёт «flag provided but not defined» и мгновенный выход (код 0).
             return [
                 str(binary),
                 "tunnel",
                 "--no-autoupdate",
-                "run",
                 "--edge-ip-version",
                 edge,
+                "run",
                 "--token",
                 self._named_token,
             ]
@@ -331,7 +334,12 @@ class QuickTunnel:
     ) -> int | None:
         cmd = self.build_command(binary)
         mode = "named" if self._named_token else "quick"
-        logger.info("Запуск cloudflared (%s): %s", mode, " ".join(cmd))
+        # Токен именованного туннеля — секрет: маскируем его в логе команды.
+        safe_cmd = [
+            "***" if self._named_token and part == self._named_token else part
+            for part in cmd
+        ]
+        logger.info("Запуск cloudflared (%s): %s", mode, " ".join(safe_cmd))
         try:
             self._proc = await asyncio.create_subprocess_exec(
                 *cmd,

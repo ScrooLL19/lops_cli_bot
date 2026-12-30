@@ -61,7 +61,7 @@ Web-сервер поднимется на `http://localhost:8080`.
 | `QUICK_TUNNEL_ENABLED` | Публичный HTTPS без аккаунта Cloudflare (`trycloudflare.com`), URL меняется при рестарте |
 | `QUICK_TUNNEL_PROTOCOL` | Протокол cloudflared-туннеля (по умолчанию `http2`) |
 | `CLOUDFLARED_PATH` | Путь к бинарю cloudflared (пусто — скачается автоматически) |
-| `CLOUDFLARE_TUNNEL_TOKEN` | Токен именованного туннеля (постоянный адрес вместо Quick Tunnel) |
+| `CLOUDFLARED_TUNNEL_TOKEN` | Токен именованного туннеля (постоянный адрес вместо Quick Tunnel) |
 | `TIMEZONE` | Часовой пояс (по умолчанию UTC) |
 | `DATABASE_PATH` | Путь к БД (по умолчанию data/lops.db) |
 | `LOG_LEVEL` | Уровень логирования (по умолчанию INFO) |

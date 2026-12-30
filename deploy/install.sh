@@ -10,7 +10,7 @@
 # Переменные окружения (все опциональны):
 #   REPO_URL, APP_DIR, BRANCH, SERVICE, DOMAIN
 #   BOT_TOKEN, ALLOWED_USERS, ADMIN_USER_ID, TIMEZONE, WEBAPP_URL
-#   QUICK_TUNNEL_ENABLED, CLOUDFLARE_TUNNEL_TOKEN
+#   QUICK_TUNNEL_ENABLED, CLOUDFLARED_TUNNEL_TOKEN
 
 set -euo pipefail
 
@@ -79,7 +79,7 @@ set_env ADMIN_USER_ID "${ADMIN_USER_ID:-}"
 set_env TIMEZONE "${TIMEZONE:-}"
 set_env WEBAPP_URL "${WEBAPP_URL:-}"
 set_env QUICK_TUNNEL_ENABLED "${QUICK_TUNNEL_ENABLED:-}"
-set_env CLOUDFLARE_TUNNEL_TOKEN "${CLOUDFLARE_TUNNEL_TOKEN:-}"
+set_env CLOUDFLARED_TUNNEL_TOKEN "${CLOUDFLARED_TUNNEL_TOKEN:-}"
 
 if [ -z "${BOT_TOKEN:-}" ] && [ -t 0 ]; then
   read -rp "Введите BOT_TOKEN (Enter — пропустить): " ans || true

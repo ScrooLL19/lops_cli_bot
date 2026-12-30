@@ -141,12 +141,12 @@ Cloudflare, бесплатный план): панель Zero Trust → Networks
 ```ini
 QUICK_TUNNEL_ENABLED=true
 WEBAPP_URL=https://lops.example.com
-CLOUDFLARE_TUNNEL_TOKEN=<токен из панели Zero Trust>
+CLOUDFLARED_TUNNEL_TOKEN=<токен из панели Zero Trust>
 ```
 
 Тогда `cloudflared` запускается как `tunnel run --token …`, публичный адрес
 берётся из `WEBAPP_URL` и **не меняется** при перезапусках. Токен также можно
-передать в `deploy/install.sh` (переменная окружения `CLOUDFLARE_TUNNEL_TOKEN`).
+передать в `deploy/install.sh` (переменная окружения `CLOUDFLARED_TUNNEL_TOKEN`).
 
 > Этот режим проверено работает в Telegram на Android (в отличие от Tailscale
 > Funnel, см. §7). Если раньше использовался Funnel — снимите его: `tailscale funnel reset`.

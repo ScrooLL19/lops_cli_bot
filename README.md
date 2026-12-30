@@ -24,7 +24,7 @@
 
 ## Технологии
 
-Python 3.11+ (целевой 3.13) · aiogram 3 · FastAPI + uvicorn · APScheduler · SQLite (aiosqlite, WAL) · openpyxl · pydantic-settings · cloudflared (Quick Tunnel) · Vanilla JS + SVG.
+Python 3.11+ (целевой 3.13) · aiogram 3 · FastAPI + uvicorn · APScheduler · SQLite (aiosqlite, WAL) · openpyxl · pydantic-settings · cloudflared (именованный туннель) · Vanilla JS + SVG.
 
 ## Структура
 
@@ -56,12 +56,11 @@ Web-сервер поднимется на `http://localhost:8080`.
 | `BOT_TOKEN` | Токен бота (@BotFather) |
 | `ALLOWED_USERS` | Белый список ID/@username через запятую |
 | `ADMIN_USER_ID` | ID админа (кнопка обновления); пусто = первый из списка |
-| `WEBAPP_URL` | Публичный HTTPS-адрес Mini App; при `QUICK_TUNNEL_ENABLED=true` держится **пустым** (URL выдаёт туннель). Для именованного туннеля — постоянный адрес |
+| `WEBAPP_URL` | Публичный HTTPS-адрес Mini App — постоянный домен именованного туннеля |
 | `WEB_HOST` / `WEB_PORT` | Адрес и порт веб-сервера (по умолчанию 0.0.0.0:8080) |
-| `QUICK_TUNNEL_ENABLED` | Публичный HTTPS без аккаунта Cloudflare (`trycloudflare.com`), URL меняется при рестарте |
-| `QUICK_TUNNEL_PROTOCOL` | Протокол cloudflared-туннеля (по умолчанию `http2`) |
+| `CLOUDFLARED_TUNNEL_TOKEN` | Токен именованного туннеля Cloudflare; если задан — туннель запускается автоматически |
 | `CLOUDFLARED_PATH` | Путь к бинарю cloudflared (пусто — скачается автоматически) |
-| `CLOUDFLARED_TUNNEL_TOKEN` | Токен именованного туннеля (постоянный адрес вместо Quick Tunnel) |
+| `CLOUDFLARED_EDGE_IP_VERSION` | Версия IP edge Cloudflare (по умолчанию `4` — IPv4 доступен из РФ) |
 | `TIMEZONE` | Часовой пояс (по умолчанию UTC) |
 | `DATABASE_PATH` | Путь к БД (по умолчанию data/lops.db) |
 | `LOG_LEVEL` | Уровень логирования (по умолчанию INFO) |

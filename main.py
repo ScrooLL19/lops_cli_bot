@@ -30,13 +30,11 @@ from core.config import BASE_DIR, get_settings
 from core.database import init_database
 from core.logging import get_logger, setup_logging
 from core.scheduler import start_scheduler
-from core.tunnel import QuickTunnel, tunnel_healthy_locally, wait_dns_ready
+from core.tunnel import CloudflaredTunnel
 
 settings = get_settings()
 logger = get_logger(__name__)
 WEBAPP_DIR = BASE_DIR / "webapp"
-# Держим ссылки на фоновые задачи, чтобы их не собрал GC до завершения.
-_BG_TASKS: set[asyncio.Task] = set()
 
 
 def create_app() -> FastAPI:
@@ -169,42 +167,14 @@ async def main() -> None:
     runtime.set_webapp_url(settings.webapp_url)
     await _configure_webapp(bot, settings.webapp_url)
 
-    # cloudflared Quick Tunnel: публичный HTTPS-адрес без аккаунта Cloudflare.
-    # URL меняется при каждом запуске, поэтому кнопку меню обновляем на лету.
-    tunnel: QuickTunnel | None = None
-    if settings.quick_tunnel_enabled:
-
-        async def _publish_webapp(url: str) -> None:
-            # Двухшаговая готовность (v0.25.2): 1) внутренние признаки — эдж-
-            # соединение + локальный /health (публичная проба невозможна: ТСПУ
-            # резалит trycloudflare с платы); 2) поддомен появился в DNS — CF
-            # регистрирует его с задержкой до ~6 мин, раньше кнопка вела в
-            # NXDOMAIN (ERR_NAME_NOT_RESOLVED у пользователя).
-            ready = False
-            for _ in range(10):
-                if await tunnel_healthy_locally(settings.web_port):
-                    ready = True
-                    break
-                await asyncio.sleep(2)
-            if not ready:
-                logger.warning("Туннель %s не готов (внутренние проверки) — публикую как есть", url)
-            else:
-                await wait_dns_ready(url)
-            await _configure_webapp(bot, url)
-            await _notify_startup(bot, url)
-
-        async def _on_tunnel_url(url: str) -> None:
-            runtime.set_webapp_url(url)  # сразу, чтобы /start отдавал актуальный адрес
-            # Публикацию (ожидание + кнопка меню) делаем фоном, чтобы не блокировать
-            # чтение stdout cloudflared.
-            task = asyncio.create_task(_publish_webapp(url))
-            _BG_TASKS.add(task)
-            task.add_done_callback(_BG_TASKS.discard)
-
-        tunnel = QuickTunnel(settings)
-        await tunnel.start(_on_tunnel_url)
-    else:
-        await _notify_startup(bot, runtime.get_webapp_url(settings.webapp_url))
+    # cloudflared именованный туннель: постоянный адрес Mini App (WEBAPP_URL).
+    # Включается при заданном CLOUDFLARED_TUNNEL_TOKEN; кнопка меню уже установлена
+    # выше по статическому адресу, ожидание DNS не нужно.
+    tunnel: CloudflaredTunnel | None = None
+    if settings.cloudflared_tunnel_token.strip():
+        tunnel = CloudflaredTunnel(settings)
+        await tunnel.start()
+    await _notify_startup(bot, runtime.get_webapp_url(settings.webapp_url))
 
     scheduler = start_scheduler(bot)
 
@@ -220,11 +190,11 @@ async def main() -> None:
     server = uvicorn.Server(config)
 
     logger.info(
-        "LOPS запущен: web=%s:%s, webapp_url=%s, quick_tunnel=%s",
+        "LOPS запущен: web=%s:%s, webapp_url=%s, tunnel=%s",
         settings.web_host,
         settings.web_port,
         runtime.get_webapp_url(settings.webapp_url) or "(не задан)",
-        settings.quick_tunnel_enabled,
+        bool(settings.cloudflared_tunnel_token.strip()),
     )
 
     # Веб-сервер и polling работают параллельно в одном цикле событий.

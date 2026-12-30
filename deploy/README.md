@@ -52,9 +52,8 @@ nano .env
 ```
 
 Заполните: `BOT_TOKEN`, `ALLOWED_USERS`, `ADMIN_USER_ID`, `TIMEZONE`.
-`APP_DIR=/opt/lops_cli_bot`, `WEB_PORT=8080`. `WEBAPP_URL` при
-`QUICK_TUNNEL_ENABLED=true` оставьте **пустым** (адрес выдаёт туннель; см. §4).
-`APP_DIR=/opt/lops_cli_bot`, `WEB_PORT=8080`.
+`APP_DIR=/opt/lops_cli_bot`, `WEB_PORT=8080`. `WEBAPP_URL` — постоянный адрес
+Mini App на вашем домене (именованный туннель, см. §4).
 
 ## 3. systemd-сервис
 
@@ -71,9 +70,43 @@ journalctl -u lops -f
 > **На действующей плате (`.115`) сервис работает под пользователем `tgbot`** —
 > через drop-in `/etc/systemd/system/lops.service.d/tgbot-user.conf` (см. §8).
 
-## 4. HTTPS через cloudflared
+## 4. HTTPS через cloudflared (именованный туннель)
 
-### Вариант A — постоянный именованный туннель (нужен домен в Cloudflare)
+Mini App публикуется через **именованный туннель Cloudflare** с постоянным
+адресом на вашем домене (например, `https://lops.example.com`). Quick Tunnel
+(`*.trycloudflare.com`) удалён из LOPS (v0.26.0): случайный адрес, лаг
+регистрации DNS и блокировки ТСПУ делали его ненадёжным.
+
+### Основной режим — токен из панели Zero Trust
+
+1. Панель Cloudflare Zero Trust → Networks → Tunnels → Create a tunnel
+   (Cloudflared), скопируйте токен.
+2. Ingress туннеля: `<поддомен> → http://localhost:8080` (в панели или
+   `/etc/cloudflared/config.yml`, `protocol: http2`).
+3. В `.env`:
+
+```ini
+WEBAPP_URL=https://lops.example.com
+CLOUDFLARED_TUNNEL_TOKEN=<токен из панели Zero Trust>
+```
+
+LOPS сам скачивает бинарь `cloudflared` при старте (путь — `CLOUDFLARED_PATH`,
+по умолчанию `/opt/lops_cli_bot/cloudflared`) и запускает `tunnel run --token …`.
+Публичный адрес берётся из `WEBAPP_URL` и **не меняется** при перезапусках;
+кнопка меню ставится сразу при старте. Токен также можно передать в
+`deploy/install.sh` (переменная окружения `CLOUDFLARED_TUNNEL_TOKEN`).
+
+Живость туннеля проверяется **по внутренним признакам**: установленное
+соединение `cloudflared` с эджем Cloudflare (порт 7844) + ответ `/health` на
+`127.0.0.1:<WEB_PORT>`. Публичная проба адреса с самой платы сознательно
+**не** делается: ТСПУ провайдера режет трафик и давала ложные «туннель мёртв».
+Watchdog при серии неудач убивает и перезапускает cloudflared (адрес постоянный,
+кнопка меню не меняется).
+
+> Этот режим проверено работает в Telegram на Android (в отличие от Tailscale
+> Funnel, см. §7). Если раньше использовался Funnel — снимите его: `tailscale funnel reset`.
+
+### Альтернатива — cloudflared как системный сервис (без токена в .env)
 
 ```bash
 cloudflared tunnel login
@@ -84,72 +117,8 @@ cloudflared service install
 sudo systemctl enable --now cloudflared
 ```
 
-В `.env` укажите `WEBAPP_URL=https://lops.example.com` и `sudo systemctl restart lops`.
-
-### Вариант B — временный туннель (только для теста, адрес меняется)
-
-```bash
-cloudflared tunnel --url http://localhost:8080
-```
-Скопируйте выданный `https://<random>.trycloudflare.com` в `WEBAPP_URL` и перезапустите `lops`. Работает, пока открыт терминал; адрес меняется при каждом запуске.
-
-### Вариант C — без домена (стабильный адрес): Tailscale Funnel
-
-```bash
-curl -fsSL https://tailscale.com/install.sh | sh
-tailscale up
-tailscale funnel 8080
-```
-Даёт постоянный `https://<host>.<tailnet>.ts.net` и работает как сервис.
-
-### Вариант D — без аккаунта и без своего домена: cloudflared Quick Tunnel
-
-Встроенный режим LOPS: адрес `https://<random>.trycloudflare.com` выдаётся
-автоматически, аккаунт Cloudflare не нужен. В `.env`:
-
-```ini
-QUICK_TUNNEL_ENABLED=true
-# QUICK_TUNNEL_PROTOCOL=http2
-```
-
-Бинарь `cloudflared` скачивается автоматически при старте (путь — `CLOUDFLARED_PATH`,
-по умолчанию `/opt/lops_cli_bot/cloudflared`). Адрес меняется при каждом
-перезапуске сервиса, поэтому кнопка меню бота обновляется на лету. `WEBAPP_URL`
-при этом не нужен (можно оставить пустым).
-
-При старте LOPS проверяет готовность туннеля **по внутренним признакам**
-(v0.25.1): установленное соединение `cloudflared` с эджем Cloudflare
-(порт 7844) + ответ `/health` на `127.0.0.1:<WEB_PORT>`, а затем (v0.25.2)
-**ждёт появления адреса в DNS** (`wait_dns_ready`, до ~7 мин): Cloudflare
-регистрирует quick-tunnel-поддомен в DNS с задержкой до нескольких минут
-после запуска, и кнопка, поставленная раньше, вела в NXDOMAIN
-(`ERR_NAME_NOT_RESOLVED`). Только после этого ставятся кнопка меню и
-стартовое сообщение (при таймауте DNS — публикуются всё равно, с warning).
-Публичная проба адреса с самой платы сознательно **не** делается: ТСПУ
-провайдера блокирует `*.trycloudflare.com`, из-за чего она давала ложные
-«туннель мёртв» и бесконечную перегенерацию URL (кнопки вели на уже мёртвые
-поддомены, `ERR_NAME_NOT_RESOLVED`). Функция `wait_until_ready()` осталась в
-модуле (используется тестами и подошла бы для сетей без таких блокировок).
-
-#### Постоянный адрес (именованный туннель)
-
-Quick Tunnel даёт случайный адрес, который меняется при каждом рестарте. Для
-постоянного адреса используйте **именованный туннель** с токеном (аккаунт
-Cloudflare, бесплатный план): панель Zero Trust → Networks → Tunnels → Create.
-В `.env`:
-
-```ini
-QUICK_TUNNEL_ENABLED=true
-WEBAPP_URL=https://lops.example.com
-CLOUDFLARED_TUNNEL_TOKEN=<токен из панели Zero Trust>
-```
-
-Тогда `cloudflared` запускается как `tunnel run --token …`, публичный адрес
-берётся из `WEBAPP_URL` и **не меняется** при перезапусках. Токен также можно
-передать в `deploy/install.sh` (переменная окружения `CLOUDFLARED_TUNNEL_TOKEN`).
-
-> Этот режим проверено работает в Telegram на Android (в отличие от Tailscale
-> Funnel, см. §7). Если раньше использовался Funnel — снимите его: `tailscale funnel reset`.
+В `.env` укажите только `WEBAPP_URL=https://lops.example.com` (токен не нужен —
+туннель поднимает systemd) и `sudo systemctl restart lops`.
 
 ## 5. Обновление
 
@@ -188,10 +157,9 @@ tailscale#6972). ПК, скорее всего, открывает `.ts.net` **�
 MagicDNS) и поэтому работает, а телефон — через публичный Funnel-ingress и падает.
 
 **Решение:**
-- **Рекомендуется перейти на cloudflared Quick Tunnel** — встроенный режим LOPS
-  (`QUICK_TUNNEL_ENABLED=true`), аккаунт не нужен, URL `trycloudflare.com`
-  выдаётся автоматически. См. раздел 4 «Вариант D». Перед этим снимите Funnel:
-  `tailscale funnel reset`.
+- **Рекомендуется перейти на именованный туннель cloudflared** с постоянным
+  адресом на вашем домене — встроенный режим LOPS (`CLOUDFLARED_TUNNEL_TOKEN`),
+  см. §4. Перед этим снимите Funnel: `tailscale funnel reset`.
 - Либо установить **Tailscale на телефон** и открывать через tailnet.
 - Либо поднять прямой HTTPS (Caddy/nginx + Let's Encrypt) при наличии публичного IP.
 
@@ -211,13 +179,13 @@ Android (браузеры/Desktop её не воспроизводят).
 > и TLS/сертификат: у рабочего домена TLS 1.3, вероятно, уже отключён, либо он
 > публикуется иначе (cloudflared вместо Funnel).
 
-### Если адрес `*.trycloudflare.com` не резолвится («Could not resolve host»)
+### Если домен Mini App не резолвится («Could not resolve host»)
 
 Локальный резолвер (systemd-resolved → роутер) может не отдавать A-запись для
-поддомена быстрого туннеля, хотя публичный DNS её видит. Проверка в обход кэша:
+поддомена туннеля, хотя публичный DNS её видит. Проверка в обход кэша:
 
 ```bash
-curl --doh-url https://1.1.1.1/dns-query -fsS https://<name>.trycloudflare.com/health
+curl --doh-url https://1.1.1.1/dns-query -fsS https://<поддомен>/health
 ```
 
 Если через DoH отвечает `200`, а локально — «Could not resolve host», задайте
@@ -275,9 +243,9 @@ sudo resolvectl flush-caches
   `WEBAPP_URL=https://<поддомен.вашдомен.тлд>`; ingress — `/etc/cloudflared/config.yml`
   (`<поддомен> → http://localhost:8080`, `protocol: http2`). Туннели создаются
   `cloudflared tunnel login/create/route dns` (для домена .ru/.рф — без
-  верификации аккаунта; делегирование NS — 10–60 мин). **Quick Tunnel — только
-  fallback** (если токен пуст, тогда `WEBAPP_URL` держат пустым; MagicDNS
-  `*.ts.net` вне tailnet не резолвится → `ERR_NAME_NOT_RESOLVED`).
+  верификации аккаунта; делегирование NS — 10–60 мин). Quick Tunnel удалён
+  из кода (v0.26.0): пустой токен = туннель не запускается. MagicDNS
+  `*.ts.net` вне tailnet не резолвится → `ERR_NAME_NOT_RESOLVED`.
   Реальные имена туннелей/серверов/бэкапов — в рабочих заметках, не в git.
 - **DNS платы статический** (`/etc/resolv.conf`: 77.88.8.8, 1.1.1.1;
   systemd-resolved выключен намеренно) — рекомендации §«не резолвится» про
@@ -291,7 +259,7 @@ sudo resolvectl flush-caches
 - Быстрая проверка связки после деплоя: `systemctl is-active lops zapret-yt
   tgbot-route`, TG-проба выше, `/health` локально = 200, `ss -tn | grep -c
   ':7844'` ≥ 1 (cloudflared к эджу), в `logs/lops.log` — «Кнопка меню
-  установлена: https://<поддомен>» (в named-режиме ставится сразу при
-  старте; для quick — за ~10 с, готовность по внутренним признакам, §4
-  Вариант D). Наружная проверка после делегирования NS: `curl -4 -so
-  /dev/null -w '%{http_code}' https://<поддомен>/health` = 200.
+  установлена: https://<поддомен>» (ставится сразу при старте; живость
+  туннеля — по внутренним признакам, §4). Наружная проверка после
+  делегирования NS: `curl -4 -so /dev/null -w '%{http_code}'
+  https://<поддомен>/health` = 200.

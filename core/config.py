@@ -32,19 +32,16 @@ class Settings(BaseSettings):
     web_host: str = "0.0.0.0"
     web_port: int = 8080
 
-    # --------------------- cloudflared Quick Tunnel ---------------------
-    # Публичный HTTPS-адрес Mini App без аккаунта Cloudflare (trycloudflare.com).
-    # URL меняется при каждом запуске — бот обновляет кнопку меню на лету.
-    quick_tunnel_enabled: bool = False
-    quick_tunnel_protocol: str = "http2"
+    # --------------------- cloudflared (именованный туннель) ---------------------
+    # Постоянный публичный адрес Mini App (например, https://lops.barab.ru).
+    # Туннель включается при заданном CLOUDFLARED_TUNNEL_TOKEN (панель Zero Trust →
+    # Networks → Tunnels): cloudflared запускается в режиме `tunnel run --token`,
+    # адрес берётся из WEBAPP_URL и не меняется при рестарте.
+    cloudflared_tunnel_token: str = ""
+    cloudflared_path: str = ""  # пусто = BASE_DIR/cloudflared(.exe)
     # IPv4-адреса edge (*.v2.argotunnel.com) доступны напрямую из РФ; h2.cftunnel.com
     # отдаёт только AAAA и через IPv4-канал sing-box недостижим.
-    quick_tunnel_edge_ip_version: str = "4"
-    cloudflared_path: str = ""  # пусто = BASE_DIR/cloudflared(.exe)
-    # Именованный туннель (постоянный адрес): токен Cloudflare Tunnel.
-    # Если задан — cloudflared запускается в режиме `tunnel run --token`,
-    # а публичный адрес берётся из WEBAPP_URL (не меняется при рестарте).
-    cloudflared_tunnel_token: str = ""
+    cloudflared_edge_ip_version: str = "4"
 
     # --------------------- Common ---------------------
     timezone: str = "UTC"

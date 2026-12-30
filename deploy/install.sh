@@ -10,7 +10,7 @@
 # Переменные окружения (все опциональны):
 #   REPO_URL, APP_DIR, BRANCH, SERVICE, DOMAIN
 #   BOT_TOKEN, ALLOWED_USERS, ADMIN_USER_ID, TIMEZONE, WEBAPP_URL
-#   QUICK_TUNNEL_ENABLED, CLOUDFLARED_TUNNEL_TOKEN
+#   CLOUDFLARED_TUNNEL_TOKEN
 
 set -euo pipefail
 
@@ -78,7 +78,6 @@ set_env ALLOWED_USERS "${ALLOWED_USERS:-}"
 set_env ADMIN_USER_ID "${ADMIN_USER_ID:-}"
 set_env TIMEZONE "${TIMEZONE:-}"
 set_env WEBAPP_URL "${WEBAPP_URL:-}"
-set_env QUICK_TUNNEL_ENABLED "${QUICK_TUNNEL_ENABLED:-}"
 set_env CLOUDFLARED_TUNNEL_TOKEN "${CLOUDFLARED_TUNNEL_TOKEN:-}"
 
 if [ -z "${BOT_TOKEN:-}" ] && [ -t 0 ]; then
@@ -125,15 +124,15 @@ else
   warn "Веб-сервер пока не отвечает. Смотрите: journalctl -u ${SERVICE} -n 50 --no-pager"
 fi
 
-# ------------------- DNS: резолвинг *.trycloudflare.com -------------------
-# DHCP часто отдаёт DNS роутера, который не резолвит *.trycloudflare.com, а
-# per-link DNS перекрывает глобальный (в resolvectl видно DNS роутера на wlan0).
-# Поэтому делаем два уровня: (1) глобальный drop-in systemd-resolved и
-# (2) oneshot-сервис, который при загрузке ставит публичные DNS на интерфейс
-# с маршрутом по умолчанию. Идемпотентно.
+# ------------------- DNS: публичные резолверы вместо DNS роутера -------------------
+# DHCP часто отдаёт DNS роутера, который ненадёжно резолвит внешние домены
+# (в т.ч. домен Mini App), а per-link DNS перекрывает глобальный (в resolvectl
+# видно DNS роутера на wlan0). Поэтому делаем два уровня: (1) глобальный drop-in
+# systemd-resolved и (2) oneshot-сервис, который при загрузке ставит публичные
+# DNS на интерфейс с маршрутом по умолчанию. Идемпотентно.
 if command -v systemctl >/dev/null 2>&1 \
    && systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved\.service'; then
-  log "Настройка DNS (1.1.1.1/8.8.8.8) для *.trycloudflare.com…"
+  log "Настройка DNS (1.1.1.1/8.8.8.8) вместо DNS роутера…"
   mkdir -p /etc/systemd/resolved.conf.d
   printf '[Resolve]\nDNS=1.1.1.1 8.8.8.8\nFallbackDNS=1.0.0.1 8.8.4.4\n' \
     > /etc/systemd/resolved.conf.d/99-lops-dns.conf

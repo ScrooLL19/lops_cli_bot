@@ -30,7 +30,7 @@ from core.config import BASE_DIR, get_settings
 from core.database import init_database
 from core.logging import get_logger, setup_logging
 from core.scheduler import start_scheduler
-from core.tunnel import QuickTunnel, wait_until_ready
+from core.tunnel import QuickTunnel, tunnel_healthy_locally
 
 settings = get_settings()
 logger = get_logger(__name__)
@@ -175,10 +175,17 @@ async def main() -> None:
     if settings.quick_tunnel_enabled:
 
         async def _publish_webapp(url: str) -> None:
-            # Адрес печатается раньше, чем становится доступен снаружи. Дожидаемся
-            # готовности /health, иначе кнопка меню ведёт на ещё «мёртвый» адрес.
-            if not await wait_until_ready(url):
-                logger.warning("Туннель %s не ответил за отведённое время — публикую как есть", url)
+            # Адрес печатается раньше, чем эдж начинает пускать клиентов. Публичная
+            # проба с платы невозможна (ТСПУ резалит trycloudflare), ждём внутренних
+            # признаков жизни: соединение с эджем + локальный /health.
+            ready = False
+            for _ in range(10):
+                if await tunnel_healthy_locally(settings.web_port):
+                    ready = True
+                    break
+                await asyncio.sleep(2)
+            if not ready:
+                logger.warning("Туннель %s не готов (внутренние проверки) — публикую как есть", url)
             await _configure_webapp(bot, url)
             await _notify_startup(bot, url)
 

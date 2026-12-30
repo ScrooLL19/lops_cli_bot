@@ -51,7 +51,9 @@ cp .env.example .env
 nano .env
 ```
 
-Заполните: `BOT_TOKEN`, `ALLOWED_USERS`, `ADMIN_USER_ID`, `WEBAPP_URL`, `TIMEZONE`.
+Заполните: `BOT_TOKEN`, `ALLOWED_USERS`, `ADMIN_USER_ID`, `TIMEZONE`.
+`APP_DIR=/opt/lops_cli_bot`, `WEB_PORT=8080`. `WEBAPP_URL` при
+`QUICK_TUNNEL_ENABLED=true` оставьте **пустым** (адрес выдаёт туннель; см. §4).
 `APP_DIR=/opt/lops_cli_bot`, `WEB_PORT=8080`.
 
 ## 3. systemd-сервис
@@ -66,6 +68,8 @@ journalctl -u lops -f
 ```
 
 > Скрипт `install.sh` делает это автоматически и сам подставляет вашего пользователя.
+> **На действующей плате (`.115`) сервис работает под пользователем `tgbot`** —
+> через drop-in `/etc/systemd/system/lops.service.d/tgbot-user.conf` (см. §8).
 
 ## 4. HTTPS через cloudflared
 
@@ -113,10 +117,15 @@ QUICK_TUNNEL_ENABLED=true
 перезапуске сервиса, поэтому кнопка меню бота обновляется на лету. `WEBAPP_URL`
 при этом не нужен (можно оставить пустым).
 
-При старте LOPS **дожидается**, пока публичный адрес ответит на `/health`
-(Cloudflare предупреждает, что туннель «may take some time to be reachable»), и
-только потом ставит кнопку меню и шлёт стартовое сообщение — чтобы кнопка не
-вела на ещё «мёртвый» адрес.
+При старте LOPS проверяет готовность туннеля **по внутренним признакам**
+(v0.25.1): установленное соединение `cloudflared` с эджем Cloudflare
+(порт 7844) + ответ `/health` на `127.0.0.1:<WEB_PORT>` — и только потом
+ставит кнопку меню и шлёт стартовое сообщение. Публичная проба адреса с
+самой платы сознательно **не** делается: ТСПУ провайдера блокирует
+`*.trycloudflare.com`, из-за чего она давала ложные «туннель мёртв» и
+бесконечную перегенерацию URL (кнопки вели на уже мёртвые поддомены,
+`ERR_NAME_NOT_RESOLVED`). Функция `wait_until_ready()` осталась в
+модуле (используется тестами и подошла бы для сетей без таких блокировок).
 
 #### Постоянный адрес (именованный туннель)
 
@@ -229,3 +238,45 @@ sudo resolvectl flush-caches
 > Важно: на открытие Mini App в Telegram влияет DNS **телефона**, а не Pi. Проблема
 > резолвера на Pi сказывается только на самом сервере (prechecks cloudflared,
 > собственные запросы приложения).
+
+## 8. Среда на плате (действующий прод, 2026-12-30)
+
+Деплой-таргент — Orange Pi 3 LTS (`root@192.168.0.115`), плата живёт по своим
+правилам (полный контекст — репозиторий проекта «Orange Pi», docs/issues.md
+№10/№11). Что нужно знать при обновлении:
+
+- **Пользователь сервиса — `tgbot`** (uid 987), а не root/pi: drop-in
+  `/etc/systemd/system/lops.service.d/tgbot-user.conf` (`User=tgbot`,
+  `Group=tgbot`), всё дерево `/opt/lops_cli_bot` принадлежит `tgbot`
+  (включая `cloudflared`-бинарь, `data/lops.db`, `logs/`).
+- **Сеть ботов через VPN роутера**: сервис `tgbot-route` (НЕ из этого репо;
+  исходники — репозиторий Orange Pi, `scripts/remote/tgbot-route.*`)
+  маркирует трафик uid `tgbot` (`0x200`) и гонит его через `wlan0`
+  (src `.116`) в VPN роутера (Wi-Fi MAC платы включён в «VPN Merge» на
+  TP-Link, релей BLANKVPN **TG-only**). Исключения идут напрямую: DNS и все
+  подсети Cloudflare (ipset `tgbot_cf`) — поэтому `cloudflared`/Mini App
+  работают без VPN. Сеть платы в целом (`.115`, zapret-шлюз для ТВ) —
+  прямой РФ-трафик, VPN её не касается.
+  - Следствие: **Telegram-хосты с платы без метки недоступны** (заблокированы
+    провайдером). Любые ручные проверки TG — только под `tgbot`:
+    `runuser -u tgbot -- curl -4 -so /dev/null -w '%{http_code}' https://api.telegram.org` (ждём 302).
+  - Релей пропускает только Telegram: GitHub/пакеты/прочее из-под `tgbot`
+    через VPN не пройдут (RST) — обновления (`git pull`, `pip install`)
+    ходят от root напрямую и работают.
+  - Ловушка egress-тестов: `api.ipify.org` стоит на Cloudflare и под `tgbot`
+    попадает в CF-исключение (покажет RU, хотя маршрут через VPN верный).
+- **`WEBAPP_URL` в `.env` пуст** (Quick Tunnel сам выдаёт URL; старый
+  MagicDNS-хост `*.ts.net` вне tailnet не резолвится → `ERR_NAME_NOT_RESOLVED`).
+- **DNS платы статический** (`/etc/resolv.conf`: 77.88.8.8, 1.1.1.1;
+  systemd-resolved выключен намеренно) — рекомендации §«не резолвится» про
+  resolved drop-in к плате не применяются.
+- **git на плате**: `safe.directory /opt/lops_cli_bot` уже добавлен в
+  глобальный config root. Перед `update.sh` убедись, что дерево чистое:
+  2026-12-30 файлы правились scp поверх клона (горячий фикс v0.25.1) — при
+  появлении `M main.py`/`M core/tunnel.py` после пуша сделать
+  `git checkout -- main.py core/tunnel.py` (или `reset --hard origin/main`)
+  и только потом тянуть.
+- Быстрая проверка связки после деплоя: `systemctl is-active lops zapret-yt
+  tgbot-route`, TG-проба выше, `/health` локально = 200, в `logs/lops.log` —
+  «Кнопка меню установлена: https://<...>.trycloudflare.com» (ставится за
+  ~10 с — проверка готовности идёт по внутренним признакам, см. §4 Вариант D).

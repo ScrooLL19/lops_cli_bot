@@ -26,6 +26,7 @@ import asyncio
 import platform
 import re
 import stat
+import subprocess
 import time
 from collections import deque
 from pathlib import Path
@@ -59,6 +60,10 @@ async def wait_until_ready(
     (Cloudflare: «it may take some time to be reachable»). Опрашиваем ``GET
     {url}/health`` и возвращаем True, как только получим 200. По истечении
     ``timeout`` возвращаем False (вызывающий решает, что делать дальше).
+
+    ВНИМАНИЕ: с этой сети (Орион/ТСПУ) публичная проба trycloudflare.com с
+    самой платы регулярно получает RST — для внутренних проверок туннеля
+    используйте ``tunnel_healthy_locally`` (см. issue 2026-12-30).
     """
     target = url.rstrip("/") + "/health"
     deadline = time.monotonic() + timeout
@@ -73,6 +78,42 @@ async def wait_until_ready(
                 pass
             await asyncio.sleep(interval)
     return False
+
+
+def _edge_connections() -> int:
+    """Сколько установленных соединений cloudflared с эджем (порт 7844).
+
+    -1 — проверить не удалось (ss недоступен): ошибкой считать нельзя.
+    """
+    try:
+        out = subprocess.run(
+            ["ss", "-tn", "state", "established"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+    except Exception:  # noqa: BLE001
+        return -1
+    return sum(1 for line in out.splitlines() if ":7844" in line)
+
+
+async def tunnel_healthy_locally(port: int) -> bool:
+    """Живой ли туннель — по косвенным внутренним признакам.
+
+    Публичная проба с платы невозможна: ТСПУ резалит trycloudflare.com
+    (incident 2026-12-16). Признаки жизни: контрольное соединение cloudflared
+    с эджем (:7844) установлено И локальный webapp отвечает на /health.
+    «Зомби» с живым соединением, но битым роутингом это не ловит — но и
+    старая публичная проба его не ловила корректно (ложные срабатывания
+    из-за ТСПУ убивали рабочий туннель на пустом месте).
+    """
+    est = await asyncio.to_thread(_edge_connections)
+    if est == 0:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            response = await client.get(f"http://127.0.0.1:{port}/health")
+            return response.status_code == 200
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def binary_asset_name() -> str:
@@ -233,7 +274,7 @@ class QuickTunnel:
                 seen_url = url
                 fails = 0
                 continue
-            if await wait_until_ready(url, timeout=12.0, interval=4.0):
+            if await tunnel_healthy_locally(self.settings.web_port):
                 fails = 0
                 continue
             fails += 1

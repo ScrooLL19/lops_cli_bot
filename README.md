@@ -56,7 +56,7 @@ Web-сервер поднимется на `http://localhost:8080`.
 | `BOT_TOKEN` | Токен бота (@BotFather) |
 | `ALLOWED_USERS` | Белый список ID/@username через запятую |
 | `ADMIN_USER_ID` | ID админа (кнопка обновления); пусто = первый из списка |
-| `WEBAPP_URL` | Публичный HTTPS-адрес Mini App (не нужен при `QUICK_TUNNEL_ENABLED`) |
+| `WEBAPP_URL` | Публичный HTTPS-адрес Mini App; при `QUICK_TUNNEL_ENABLED=true` держится **пустым** (URL выдаёт туннель). Для именованного туннеля — постоянный адрес |
 | `WEB_HOST` / `WEB_PORT` | Адрес и порт веб-сервера (по умолчанию 0.0.0.0:8080) |
 | `QUICK_TUNNEL_ENABLED` | Публичный HTTPS без аккаунта Cloudflare (`trycloudflare.com`), URL меняется при рестарте |
 | `QUICK_TUNNEL_PROTOCOL` | Протокол cloudflared-туннеля (по умолчанию `http2`) |

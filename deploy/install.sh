@@ -32,6 +32,8 @@ apt-get update -y
 apt-get install -y git python3 python3-venv python3-pip curl ca-certificates
 
 log "2/7 Получение кода…"
+INST_PATH="$APP_DIR/deploy/install.sh"
+INST_OLD="$(sha256sum "$INST_PATH" 2>/dev/null | cut -d' ' -f1 || true)"
 if [ -d "$APP_DIR/.git" ]; then
   git -C "$APP_DIR" fetch origin "$BRANCH"
   git -C "$APP_DIR" pull --ff-only origin "$BRANCH"
@@ -45,6 +47,14 @@ else
 fi
 
 cd "$APP_DIR"
+
+# Если pull обновил сам install.sh — bash бы продолжал читать заменённый файл
+# со смещения и пропустил шаги (так случилось при автообновлении). Перезапуск.
+INST_NEW="$(sha256sum "$INST_PATH" 2>/dev/null | cut -d' ' -f1 || true)"
+if [ -n "$INST_OLD" ] && [ "$INST_OLD" != "$INST_NEW" ]; then
+  log "install.sh обновился из git — перезапускаю себя…"
+  exec bash "$INST_PATH" "$@"
+fi
 
 log "3/7 Виртуальное окружение и зависимости…"
 [ -d venv ] || python3 -m venv venv

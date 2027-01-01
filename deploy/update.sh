@@ -39,4 +39,10 @@ if ! systemctl restart "$SERVICE"; then
   echo "systemctl restart не удался"; exit 1
 fi
 
+# Если обновление шло от root (cron), вернуть владение дереву его владельцу.
+if [ "$(id -u)" -eq 0 ]; then
+  OWNER="$(stat -c '%U:%G' "$APP_DIR" 2>/dev/null || true)"
+  [ -n "$OWNER" ] && chown -R "$OWNER" "$APP_DIR" 2>/dev/null || true
+fi
+
 echo "=== $(date '+%Y-%m-%d %H:%M:%S') update done ==="

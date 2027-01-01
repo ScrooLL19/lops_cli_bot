@@ -122,8 +122,15 @@ sudo systemctl enable --now cloudflared
 
 ## 5. Обновление
 
+- Автоматически: cron от root раз в 5 минут (`/usr/local/bin/lops-auto-update.sh`,
+  ставится `install.sh`; сам репозиторный скрипт — `deploy/auto-update.sh`).
+  Логика: `git fetch` → если `HEAD` ≠ `origin/$GIT_BRANCH` и дерево чистое по
+  отслеживаемым файлам — запускается `update.sh`. Логи: `logs/auto-update.log`
+  (проверки) и `logs/update.log` (сам процесс).
 - Вручную: `bash /opt/lops_cli_bot/deploy/update.sh` (бэкап БД → `git pull` → зависимости → рестарт).
 - В `.env` нужны `GIT_BRANCH=main` и `APP_DIR=/opt/lops_cli_bot`.
+- Грязное дерево (правки поверх клона) автообновление намеренно пропускает —
+  разберитесь вручную, см. §8 про git.
 
 ## 6. Бэкапы БД
 

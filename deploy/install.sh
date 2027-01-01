@@ -55,6 +55,12 @@ log "4/7 Служебные каталоги…"
 mkdir -p logs data backups
 chmod +x deploy/update.sh 2>/dev/null || true
 
+# Автообновление: cron от root раз в 5 минут (идемпотентно).
+install -m 0755 "${APP_DIR}/deploy/auto-update.sh" /usr/local/bin/lops-auto-update.sh
+CRON_LINE="*/5 * * * * /usr/local/bin/lops-auto-update.sh"
+( crontab -l 2>/dev/null | grep -v 'lops-auto-update.sh'; echo "$CRON_LINE" ) | crontab -
+log "Автообновление: cron раз в 5 минут (логи: ${APP_DIR}/logs/auto-update.log)"
+
 log "5/7 Конфигурация .env…"
 [ -f .env ] || { cp .env.example .env; log "Создан .env из шаблона."; }
 
@@ -190,4 +196,5 @@ echo "Дальше:"
 echo "  1) Проверьте ${APP_DIR}/.env (BOT_TOKEN, ALLOWED_USERS, ADMIN_USER_ID, WEBAPP_URL)."
 echo "  2) Логи:    journalctl -u ${SERVICE} -f"
 echo "  3) Статус:  systemctl status ${SERVICE}"
-echo "  4) Обновление: залейте код на GitHub, затем в Mini App «Проверить обновление»."
+echo "  4) Обновление: пуш в main подхватится cron'ом в течение ~5 минут"
+echo "     (логи: ${APP_DIR}/logs/auto-update.log и logs/update.log)."

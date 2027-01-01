@@ -60,7 +60,12 @@ def create_app() -> FastAPI:
 
         @app.get("/", include_in_schema=False)
         async def index() -> FileResponse:
-            return FileResponse(WEBAPP_DIR / "index.html")
+            # HTML не кэшируем: иначе WebView Telegram показывает старый index.html
+            # (со старыми ?v=) и новые элементы настроек не появляются.
+            return FileResponse(
+                WEBAPP_DIR / "index.html",
+                headers={"Cache-Control": "no-cache, must-revalidate"},
+            )
 
     return app
 

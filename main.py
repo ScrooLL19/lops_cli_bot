@@ -87,11 +87,26 @@ async def _retry(
     raise last
 
 
+def _bust_cache(url: str, version: str) -> str:
+    """Добавить к адресу Mini App отметку версии.
+
+    WebView Telegram кэширует index.html по URL и игнорирует Cache-Control,
+    поэтому после обновления без смены адреса клиенты видят старый HTML.
+    Новый ``?app=`` — новый ключ кэша, страница гарантированно перезагружается.
+    """
+    if not url or version == "?":
+        return url
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}app={version}"
+
+
 async def _configure_webapp(bot: Bot, url: str) -> None:
     """Установить кнопку меню Mini App (если задан https-адрес)."""
     if not url or not url.startswith("https://"):
         return
     from aiogram.types import MenuButtonWebApp, WebAppInfo
+
+    url = _bust_cache(url, _app_version())
 
     async def _set() -> None:
         await bot.set_chat_menu_button(
@@ -128,7 +143,7 @@ async def _notify_startup(bot: Bot, webapp_url: str) -> None:
         return
     header = f"🔄 <b>LOPS запущен</b> (v{version})"
     if webapp_url and webapp_url.startswith("https://"):
-        header += f'\n📊 Mini App: <a href="{webapp_url}">открыть</a>'
+        header += f'\n📊 Mini App: <a href="{_bust_cache(webapp_url, version)}">открыть</a>'
     text, kb = await handlers.help_message(admin_id)
 
     async def _send() -> None:

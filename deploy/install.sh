@@ -49,7 +49,7 @@ fi
 cd "$APP_DIR"
 
 # Если pull обновил сам install.sh — bash бы продолжал читать заменённый файл
-# со смещения и пропустил шаги (так случилось при автообновлении). Перезапуск.
+# со смещения и пропустил шаги. Перезапуск.
 INST_NEW="$(sha256sum "$INST_PATH" 2>/dev/null | cut -d' ' -f1 || true)"
 if [ -n "$INST_OLD" ] && [ "$INST_OLD" != "$INST_NEW" ]; then
   log "install.sh обновился из git — перезапускаю себя…"
@@ -65,11 +65,12 @@ log "4/7 Служебные каталоги…"
 mkdir -p logs data backups
 chmod +x deploy/update.sh 2>/dev/null || true
 
-# Автообновление: cron от root раз в 5 минут (идемпотентно).
-install -m 0755 "${APP_DIR}/deploy/auto-update.sh" /usr/local/bin/lops-auto-update.sh
-CRON_LINE="*/5 * * * * /usr/local/bin/lops-auto-update.sh"
-( crontab -l 2>/dev/null | grep -v 'lops-auto-update.sh'; echo "$CRON_LINE" ) | crontab -
-log "Автообновление: cron раз в 5 минут (логи: ${APP_DIR}/logs/auto-update.log)"
+# Убираем следы старой автообновлялки по cron (если ставилась ранее).
+if crontab -l 2>/dev/null | grep -q 'lops-auto-update.sh'; then
+  ( crontab -l | grep -v 'lops-auto-update.sh' ) | crontab -
+  log "Удалена cron-строка автообновления (обновление теперь ручное: deploy/update.sh)."
+fi
+rm -f /usr/local/bin/lops-auto-update.sh
 
 log "5/7 Конфигурация .env…"
 [ -f .env ] || { cp .env.example .env; log "Создан .env из шаблона."; }
@@ -206,5 +207,5 @@ echo "Дальше:"
 echo "  1) Проверьте ${APP_DIR}/.env (BOT_TOKEN, ALLOWED_USERS, ADMIN_USER_ID, WEBAPP_URL)."
 echo "  2) Логи:    journalctl -u ${SERVICE} -f"
 echo "  3) Статус:  systemctl status ${SERVICE}"
-echo "  4) Обновление: пуш в main подхватится cron'ом в течение ~5 минут"
-echo "     (логи: ${APP_DIR}/logs/auto-update.log и logs/update.log)."
+echo "  4) Обновление (ручное): после пуша в main —"
+echo "     sudo bash ${APP_DIR}/deploy/update.sh"

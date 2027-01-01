@@ -122,15 +122,21 @@ sudo systemctl enable --now cloudflared
 
 ## 5. Обновление
 
-- Автоматически: cron от root раз в 5 минут (`/usr/local/bin/lops-auto-update.sh`,
-  ставится `install.sh`; сам репозиторный скрипт — `deploy/auto-update.sh`).
-  Логика: `git fetch` → если `HEAD` ≠ `origin/$GIT_BRANCH` и дерево чистое по
-  отслеживаемым файлам — запускается `update.sh`. Логи: `logs/auto-update.log`
-  (проверки) и `logs/update.log` (сам процесс).
-- Вручную: `bash /opt/lops_cli_bot/deploy/update.sh` (бэкап БД → `git pull` → зависимости → рестарт).
+Обновление ручное (cron-автообновление убрано): после пуша в `main` на плате —
+
+```bash
+sudo bash /opt/lops_cli_bot/deploy/update.sh
+```
+
+Бэкап БД → `git pull --ff-only` → зависимости → `systemctl restart lops` → откат
+при неудаче. Лог: `logs/update.log`. `update.sh` под root возвращает владельца
+дерева `tgbot` (сервис работает под ним).
+
 - В `.env` нужны `GIT_BRANCH=main` и `APP_DIR=/opt/lops_cli_bot`.
-- Грязное дерево (правки поверх клона) автообновление намеренно пропускает —
-  разберитесь вручную, см. §8 про git.
+- Грязное дерево (правки поверх клона) `git pull --ff-only` заблокирует —
+  сначала разберитесь, см. §8 про git.
+- После обновления бот пришлёт в чат одно сообщение с новой версией; на
+  рестартах без смены версии молчит (`notification_log`, key=`startup`).
 
 ## 6. Бэкапы БД
 

@@ -10,7 +10,7 @@ import uvicorn
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.types import ErrorEvent, ReplyKeyboardRemove
+from aiogram.types import ErrorEvent
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -27,7 +27,7 @@ from api import (
 from bot import handlers, keyboards
 from core import access, error_reporter, runtime
 from core.config import BASE_DIR, get_settings
-from core.database import init_database
+from core.database import get_db, init_database
 from core.logging import get_logger, setup_logging
 from core.scheduler import start_scheduler
 from core.tunnel import CloudflaredTunnel
@@ -109,30 +109,28 @@ def _app_version() -> str:
 
 
 async def _notify_startup(bot: Bot, webapp_url: str) -> None:
-    """Отправить администратору приветствие при запуске/перезапуске.
+    """Уведомить администратора о запуске — только при смене версии.
 
-    После обновления приходит то же приветствие, что и по команде ``/help``
-    (``HELP_TEXT`` + клавиатура разделов), плюс заголовок с версией и кнопка дашборда.
+    Факт уведомления на версию хранится в ``notification_log`` (key=``startup``,
+    period=версия), поэтому обычные рестарты без обновления молчат. Сообщение
+    одно: заголовок с версией + справка как по ``/help`` (ставит и reply-клавиатуру).
     """
     admin_id = settings.admin_id
     if not admin_id:
         return
-    header = f"🔄 <b>LOPS запущен</b> (v{_app_version()})"
+    version = _app_version()
+    if not await get_db().mark_notified(admin_id, "startup", version):
+        return
+    header = f"🔄 <b>LOPS запущен</b> (v{version})"
     if webapp_url and webapp_url.startswith("https://"):
         header += f'\n📊 Mini App: <a href="{webapp_url}">открыть</a>'
+    text, kb = await handlers.help_message(admin_id)
 
-    async def _send_header() -> None:
-        # Снимаем возможную «залипшую» reply-клавиатуру у администратора.
-        await bot.send_message(admin_id, header, reply_markup=ReplyKeyboardRemove())
-
-    async def _send_help() -> None:
-        # Приветствие и справка — тот же текст, что и по команде /help.
-        text, kb = await handlers.help_message(admin_id)
-        await bot.send_message(admin_id, text, reply_markup=kb)
+    async def _send() -> None:
+        await bot.send_message(admin_id, f"{header}\n\n{text}", reply_markup=kb)
 
     try:
-        await _retry(_send_header)
-        await _retry(_send_help)
+        await _retry(_send)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Не удалось отправить стартовое сообщение: %s", exc)
 

@@ -200,3 +200,73 @@ async def test_task_closure_recurring_is_empty(db) -> None:
     item = await habits.get_habit(1, hid)
     state = await habits.task_closure(1, item)
     assert state == {"is_done": False, "is_overdue": False, "days_overdue": 0}
+
+
+# --------------------------- перенос задачи «на завтра» ---------------------------
+
+
+async def test_postpone_once_task_shifts_date(db) -> None:
+    await _user()
+    hid = await habits.create_habit(
+        1, "К врачу", kind=habits.KIND_TASK, remind_times=["10:00"]
+    )
+    tomorrow = TODAY + timedelta(days=1)
+    new_date = await habits.postpone_task(1, hid, TODAY.isoformat())
+    assert new_date == tomorrow.isoformat()
+    task = await habits.get_habit(1, hid)
+    assert task["schedule_value"] == new_date
+    assert task["remind_times"] == ["10:00"]  # время не изменилось
+    # Сегодня задача больше не планируется — зато встанет на завтра.
+    assert await habits.habits_for_date(1, TODAY) == []
+    assert [h["id"] for h in await habits.habits_for_date(1, tomorrow)] == [hid]
+
+
+async def test_postpone_once_is_idempotent(db) -> None:
+    """Повторный клик «На завтра» за ту же дату не сдвигает задачу ещё на день."""
+    await _user()
+    hid = await habits.create_habit(1, "Разово", kind=habits.KIND_TASK)
+    first = await habits.postpone_task(1, hid, TODAY.isoformat())
+    second = await habits.postpone_task(1, hid, TODAY.isoformat())
+    assert first == second
+    task = await habits.get_habit(1, hid)
+    assert task["schedule_value"] == first
+
+
+async def test_postpone_recurring_keeps_schedule(db) -> None:
+    """Переносится только экземпляр: общее расписание периодической задачи не меняется."""
+    await _user()
+    tomorrow = TODAY + timedelta(days=1)
+    hid = await habits.create_habit(
+        1, "Уборка", kind=habits.KIND_RECURRING_TASK, schedule_value=[TODAY.weekday()]
+    )
+    new_date = await habits.postpone_task(1, hid, TODAY.isoformat())
+    assert new_date == tomorrow.isoformat()
+    item = await habits.get_habit(1, hid)
+    assert item["postponed_to"] == tomorrow.isoformat()
+    assert item["schedule_value"] == [TODAY.weekday()]
+    # Скрыта в день переноса, видна в день цели, исчезает после его прохождения.
+    assert await habits.habits_for_date(1, TODAY) == []
+    assert [h["id"] for h in await habits.habits_for_date(1, tomorrow)] == [hid]
+    later = await habits.habits_for_date(1, tomorrow + timedelta(days=1))
+    assert later == []
+    cleared = await habits.get_habit(1, hid)
+    assert cleared["postponed_to"] == ""  # ленивая очистка просроченного переноса
+
+
+async def test_postpone_recurring_done_clears_override(db) -> None:
+    await _user()
+    tomorrow = TODAY + timedelta(days=1)
+    hid = await habits.create_habit(
+        1, "Полив", kind=habits.KIND_RECURRING_TASK, schedule_value=[TODAY.weekday()]
+    )
+    await habits.postpone_task(1, hid, TODAY.isoformat())
+    await habits.log_habit(1, hid, tomorrow.isoformat(), habits.STATUS_DONE)
+    item = await habits.get_habit(1, hid)
+    assert item["postponed_to"] == ""
+
+
+async def test_postpone_habit_rejected(db) -> None:
+    await _user()
+    hid = await habits.create_habit(1, "Привычка", habit_type=habits.BOOLEAN)
+    with pytest.raises(ValueError):
+        await habits.postpone_task(1, hid, TODAY.isoformat())

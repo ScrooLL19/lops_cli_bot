@@ -43,30 +43,49 @@ class TxEdit(StatesGroup):
 
     waiting_amount = State()
 
-HELP_TEXT = (
-    "👋 <b>LOPS — пульт управления рутиной</b>\n\n"
-    "Пишите мне операции одной строкой:\n"
-    "• <code>350 кофе</code> или <code>кофе 350</code> — расход\n"
-    "• <code>+50000 аванс</code> или <code>зарплата 50000</code> — доход\n"
-    "• <code>5к такси</code>, <code>1500.50</code> — «к/тыс» и копейки\n"
-    "• <code>вчера 500 продукты</code> — запись на вчера\n\n"
-    "📷 Пришлите фото чека или еды — распознаю и запишу автоматически.\n"
-    "💧 Вода/вес текстом: <code>вода 250</code>, <code>вес 80</code>.\n"
-    "🍽 Еда текстом: <code>еда 200 гречка</code> — КБЖУ по справочнику.\n"
-    "💳 Долг текстом: <code>долг Аня 500</code> (мне должны) / "
-    "<code>я должен Аня 500</code>.\n\n"
-    "Команды:\n"
-    "/today — сводка на сегодня\n"
-    "/balance — баланс за месяц\n"
-    "/stats — статистика за месяц\n"
-    "/food — КБЖУ за сегодня\n"
-    "/water — вода за сегодня (/water 250 — добавить)\n"
-    "/weight — вес (/weight 80 — записать)\n"
-    "/debts — долги\n"
-    "/report — отчёт за месяц в Excel\n"
-    "/help — эта справка\n\n"
-    "Полный дашборд — в Mini App."
-)
+def _help_text(finance_on: bool = True) -> str:
+    """Текст /help; финансовые строки скрываются, если раздел отключён."""
+    lines = [
+        "👋 <b>LOPS — пульт управления рутиной</b>",
+        "",
+    ]
+    if finance_on:
+        lines += [
+            "Пишите мне операции одной строкой:",
+            "• <code>350 кофе</code> или <code>кофе 350</code> — расход",
+            "• <code>+50000 аванс</code> или <code>зарплата 50000</code> — доход",
+            "• <code>5к такси</code>, <code>1500.50</code> — «к/тыс» и копейки",
+            "• <code>вчера 500 продукты</code> — запись на вчера",
+            "",
+            "📷 Пришлите фото чека или еды — распознаю и запишу автоматически.",
+        ]
+    else:
+        lines.append("📷 Пришлите фото еды — распознаю и запишу автоматически.")
+    lines += [
+        "💧 Вода/вес текстом: <code>вода 250</code>, <code>вес 80</code>.",
+        "🍽 Еда текстом: <code>еда 200 гречка</code> — КБЖУ по справочнику.",
+    ]
+    if finance_on:
+        lines.append(
+            "💳 Долг текстом: <code>долг Аня 500</code> (мне должны) / "
+            "<code>я должен Аня 500</code>."
+        )
+    lines.append("")
+    lines.append("Команды:")
+    lines.append("/today — сводка на сегодня")
+    if finance_on:
+        lines.append("/balance — баланс за месяц")
+        lines.append("/stats — статистика за месяц")
+    lines.append("/food — КБЖУ за сегодня")
+    lines.append("/water — вода за сегодня (/water 250 — добавить)")
+    lines.append("/weight — вес (/weight 80 — записать)")
+    if finance_on:
+        lines.append("/debts — долги")
+        lines.append("/report — отчёт за месяц в Excel")
+    lines.append("/help — эта справка")
+    lines.append("")
+    lines.append("Полный дашборд — в Mini App.")
+    return "\n".join(lines)
 
 
 def _is_allowed(user_id: int, username: str | None) -> bool:
@@ -77,11 +96,28 @@ async def _ensure_user(message: Message) -> None:
     await get_db().ensure_user(message.from_user.id, message.from_user.username)
 
 
+async def _finance_on(user_id: int) -> bool:
+    """Флаг финансового раздела у пользователя (по умолчанию включён)."""
+    row = await get_db().fetchone(
+        "SELECT finance_enabled FROM users WHERE user_id = ?", (user_id,)
+    )
+    return bool(row["finance_enabled"]) if row else True
+
+
+FINANCE_OFF_TEXT = (
+    "💰 Финансы отключены. Включите раздел в настройках Mini App «Настройки → Финансы»."
+)
+
+
 async def _maybe_alert_limits(user_id: int, message: Message) -> None:
     """Отправить алерты 80/100 по бюджету и лимитам категорий (идемпотентно)."""
     from core.timeutil import local_now
 
-    user = await get_db().fetchone("SELECT timezone FROM users WHERE user_id = ?", (user_id,))
+    user = await get_db().fetchone(
+        "SELECT timezone, finance_enabled FROM users WHERE user_id = ?", (user_id,)
+    )
+    if user is not None and not int(user["finance_enabled"] or 0):
+        return
     tz_name = user["timezone"] if user else "UTC"
     period = local_now(tz_name).strftime("%Y-%m")
 
@@ -190,19 +226,23 @@ async def cmd_start(message: Message) -> None:
         await message.answer("⛔ Доступ ограничен.")
         return
     await _ensure_user(message)
+    finance_on = await _finance_on(message.from_user.id)
     # Снимаем возможную «залипшую» reply-клавиатуру у существующих пользователей.
-    await message.answer(HELP_TEXT, reply_markup=ReplyKeyboardRemove())
-    await message.answer("Разделы:", reply_markup=keyboards.start_keyboard())
-    templates_kb = await _templates_kb(message.from_user.id)
-    if templates_kb is not None:
-        await message.answer("⚡ Быстрые траты (одним тапом):", reply_markup=templates_kb)
+    await message.answer(_help_text(finance_on), reply_markup=ReplyKeyboardRemove())
+    await message.answer("Разделы:", reply_markup=keyboards.start_keyboard(finance_on))
+    if finance_on:
+        templates_kb = await _templates_kb(message.from_user.id)
+        if templates_kb is not None:
+            await message.answer("⚡ Быстрые траты (одним тапом):", reply_markup=templates_kb)
 
 
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
         return
-    await message.answer(HELP_TEXT, reply_markup=keyboards.start_keyboard())
+    await _ensure_user(message)
+    finance_on = await _finance_on(message.from_user.id)
+    await message.answer(_help_text(finance_on), reply_markup=keyboards.start_keyboard(finance_on))
 
 
 @router.message(Command("today"))
@@ -211,7 +251,8 @@ async def cmd_today(message: Message) -> None:
         return
     await _ensure_user(message)
     await message.answer(
-        await _today_text(message.from_user.id), reply_markup=keyboards.today_keyboard()
+        await _today_text(message.from_user.id),
+        reply_markup=keyboards.today_keyboard(await _finance_on(message.from_user.id)),
     )
 
 
@@ -220,6 +261,9 @@ async def cmd_report(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
         return
     await _ensure_user(message)
+    if not await _finance_on(message.from_user.id):
+        await message.answer(FINANCE_OFF_TEXT)
+        return
     await _send_report(message, message.from_user.id)
 
 
@@ -228,6 +272,9 @@ async def cmd_debts(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
         return
     await _ensure_user(message)
+    if not await _finance_on(message.from_user.id):
+        await message.answer(FINANCE_OFF_TEXT)
+        return
     await message.answer(
         await _debts_text(message.from_user.id), reply_markup=keyboards.debts_keyboard()
     )
@@ -238,6 +285,9 @@ async def cmd_balance(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
         return
     await _ensure_user(message)
+    if not await _finance_on(message.from_user.id):
+        await message.answer(FINANCE_OFF_TEXT)
+        return
     await message.answer(
         await _balance_text(message.from_user.id), reply_markup=keyboards.finance_keyboard()
     )
@@ -251,6 +301,9 @@ async def cmd_stats(message: Message) -> None:
     if not _is_allowed(message.from_user.id, message.from_user.username):
         return
     await _ensure_user(message)
+    if not await _finance_on(message.from_user.id):
+        await message.answer(FINANCE_OFF_TEXT)
+        return
     await message.answer(
         await _stats_text(message.from_user.id), reply_markup=keyboards.finance_keyboard()
     )
@@ -344,7 +397,10 @@ async def _preview_content(
         log_date = await habits.local_date_str(user_id)
         text = f"🔔 Напоминание: {habit['icon']} <b>{habit['title']}</b>"
         kb = keyboards.habit_actions(
-            habit["id"], log_date, habit["habit_type"] == habits.COUNTER
+            habit["id"],
+            log_date,
+            habit["habit_type"] == habits.COUNTER,
+            habit.get("kind", habits.KIND_HABIT),
         )
         return text, kb
     if kind == "recurring":
@@ -669,6 +725,11 @@ async def handle_text(message: Message) -> None:
         return
     if await _handle_food_text(message):
         return
+
+    finance_on = await _finance_on(message.from_user.id)
+    if not finance_on:
+        return
+
     if await _handle_debt_text(message):
         return
 
@@ -772,6 +833,11 @@ async def handle_photo(message: Message) -> None:
         await _handle_food(message, result.food)
         return
     if result.receipt is not None:
+        if not await _finance_on(message.from_user.id):
+            await message.answer(
+                "📷 Чеки не записываю: раздел «Финансы» отключён в настройках Mini App."
+            )
+            return
         await _handle_receipt(message, result.receipt)
         return
     await message.answer("📷 Не удалось распознать изображение.")
@@ -802,6 +868,15 @@ async def on_nav(callback: CallbackQuery) -> None:
     }
     entry = builders.get(target)
     if entry is None:
+        return
+    if target in ("balance", "stats", "debts") and not await _finance_on(user_id):
+        await callback.message.answer(FINANCE_OFF_TEXT)
+        return
+    if target == "today":
+        await callback.message.answer(
+            await _today_text(user_id),
+            reply_markup=keyboards.today_keyboard(await _finance_on(user_id)),
+        )
         return
     builder, kb_factory = entry
     await callback.message.answer(await builder(user_id), reply_markup=kb_factory())
@@ -1018,7 +1093,7 @@ async def _reminder_state_text(habit: dict | None, log_date: str, action: str) -
 
 
 async def _edit_reminder(
-    callback: CallbackQuery, text: str, kb: InlineKeyboardMarkup
+    callback: CallbackQuery, text: str, kb: InlineKeyboardMarkup | None
 ) -> None:
     """Отредактировать сообщение-напоминание (устойчиво к «не изменилось»)."""
     if callback.message is None:
@@ -1078,6 +1153,25 @@ async def on_habit_snooze(callback: CallbackQuery) -> None:
         )
 
 
+@router.callback_query(F.data.startswith("habit:tomorrow:"))
+async def on_habit_tomorrow(callback: CallbackQuery) -> None:
+    """Перенести задачу на завтра — то же время напоминания."""
+    _, _, habit_id, log_date = callback.data.split(":")
+    habit = await habits.get_habit(callback.from_user.id, int(habit_id))
+    try:
+        new_date = await habits.postpone_task(callback.from_user.id, int(habit_id), log_date)
+    except ValueError as exc:
+        await callback.answer(f"⚠️ {exc}", show_alert=True)
+        return
+    title = f"{habit['icon']} {habit['title']}".strip() if habit else ""
+    await callback.answer(f"📅 Перенесено на {new_date}")
+    await _edit_reminder(
+        callback,
+        f"📅 <b>Перенесено на завтра:</b> {title} — {new_date}".strip(),
+        None,
+    )
+
+
 @router.callback_query(F.data.startswith("habit:skip:"))
 async def on_habit_skip(callback: CallbackQuery) -> None:
     _, _, habit_id, log_date = callback.data.split(":")
@@ -1108,7 +1202,7 @@ async def on_habit_undo(callback: CallbackQuery) -> None:
         callback,
         text,
         keyboards.habit_actions(
-            int(habit_id), log_date, habit["habit_type"] == habits.COUNTER
+            int(habit_id), log_date, habit["habit_type"] == habits.COUNTER, habit["kind"]
         ),
     )
 

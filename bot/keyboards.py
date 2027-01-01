@@ -19,6 +19,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 #   habit:step:<habit_id>:<log_date>
 #   habit:snooze:<habit_id>
 #   habit:skip:<habit_id>:<log_date>
+#   habit:tomorrow:<habit_id>:<log_date> (задача: перенос на завтра, то же время)
 #   chk:done:<habit_id>:<log_date>    (вечерний чек-ин: отметить)
 #   chk:step:<habit_id>:<log_date>    (вечерний чек-ин: шаг счётчика)
 #   chk:skip:<habit_id>:<log_date>    (вечерний чек-ин: пропустить)
@@ -95,8 +96,14 @@ def nutrition_actions(entry_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def habit_actions(habit_id: int, log_date: str, is_counter: bool) -> InlineKeyboardMarkup:
-    """Кнопки отметки привычки в напоминании/чек-ине."""
+def habit_actions(
+    habit_id: int, log_date: str, is_counter: bool, kind: str = "habit"
+) -> InlineKeyboardMarkup:
+    """Кнопки отметки привычки/задачи в напоминании/чек-ине.
+
+    ``kind``: у задач (``task``/``recurring_task``) вместо часового «Отложить» —
+    «📅 На завтра» (перенос на следующий день на то же время).
+    """
     row: list[InlineKeyboardButton] = [
         InlineKeyboardButton(text="✅ Готово", callback_data=f"habit:done:{habit_id}:{log_date}")
     ]
@@ -105,9 +112,16 @@ def habit_actions(habit_id: int, log_date: str, is_counter: bool) -> InlineKeybo
             InlineKeyboardButton(text="➕ Шаг", callback_data=f"habit:step:{habit_id}:{log_date}")
         )
     keyboard = [row]
+    postpone = (
+        InlineKeyboardButton(text="⏰ Отложить", callback_data=f"habit:snooze:{habit_id}")
+        if kind == "habit"
+        else InlineKeyboardButton(
+            text="📅 На завтра", callback_data=f"habit:tomorrow:{habit_id}:{log_date}"
+        )
+    )
     keyboard.append(
         [
-            InlineKeyboardButton(text="⏰ Отложить", callback_data=f"habit:snooze:{habit_id}"),
+            postpone,
             InlineKeyboardButton(text="⏭ Пропустить", callback_data=f"habit:skip:{habit_id}:{log_date}"),
         ]
     )
@@ -167,8 +181,18 @@ def recurring_actions(recurring_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def start_keyboard() -> InlineKeyboardMarkup:
+def start_keyboard(finance_on: bool = True) -> InlineKeyboardMarkup:
     """Главное меню разделов бота (для /start и /help). Без кнопки «Отчёт»/дашборда."""
+    if not finance_on:
+        return InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(text="☀️ Сегодня", callback_data="nav:today"),
+                    InlineKeyboardButton(text="🍽 Питание", callback_data="nav:food"),
+                ],
+                [InlineKeyboardButton(text="💧 Вода", callback_data="nav:water")],
+            ]
+        )
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -187,8 +211,10 @@ def start_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def today_keyboard() -> InlineKeyboardMarkup:
+def today_keyboard(finance_on: bool = True) -> InlineKeyboardMarkup | None:
     """Кнопки, уместные на сводке «Сегодня» (не повторяем всё меню)."""
+    if not finance_on:
+        return None
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [

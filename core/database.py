@@ -14,7 +14,7 @@ from core.logging import get_logger
 
 logger = get_logger(__name__)
 
-CURRENT_SCHEMA_VERSION = 7
+CURRENT_SCHEMA_VERSION = 9
 
 
 def utcnow_iso() -> str:
@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS users (
     timezone       TEXT NOT NULL DEFAULT 'UTC',
     morning_time   TEXT NOT NULL DEFAULT '10:00',
     evening_time   TEXT NOT NULL DEFAULT '23:00',
+    finance_enabled INTEGER NOT NULL DEFAULT 1,
     created_at     TEXT NOT NULL
 );
 
@@ -97,6 +98,7 @@ CREATE TABLE IF NOT EXISTS habits (
     is_archived    INTEGER NOT NULL DEFAULT 0,
     created_at     TEXT NOT NULL DEFAULT '',
     auto_freeze    INTEGER NOT NULL DEFAULT 0,
+    postponed_to   TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (user_id) REFERENCES users(user_id)
 );
 
@@ -352,6 +354,24 @@ async def _migrate_add_spare_days(db: "Database") -> None:
         await db.execute("ALTER TABLE habit_logs ADD COLUMN auto INTEGER NOT NULL DEFAULT 0")
 
 
+async def _migrate_add_postponed_to(db: "Database") -> None:
+    """v8: перенос задачи на другой день (кнопка «На завтра» в напоминаниях). Идемпотентно."""
+    cols = await db.fetchall("PRAGMA table_info(habits)")
+    if any(col["name"] == "postponed_to" for col in cols):
+        return
+    await db.execute("ALTER TABLE habits ADD COLUMN postponed_to TEXT NOT NULL DEFAULT ''")
+
+
+async def _migrate_add_finance_enabled(db: "Database") -> None:
+    """v9: тумблер финансового раздела у пользователя. Идемпотентно."""
+    cols = await db.fetchall("PRAGMA table_info(users)")
+    if any(col["name"] == "finance_enabled" for col in cols):
+        return
+    await db.execute(
+        "ALTER TABLE users ADD COLUMN finance_enabled INTEGER NOT NULL DEFAULT 1"
+    )
+
+
 async def _migrate_seed_categories(db: "Database") -> None:
     """v4: дополнить набор категорий у существующих пользователей (по имени+типу).
 
@@ -469,6 +489,8 @@ class Database:
             5: _migrate_add_habit_created_at,
             6: _migrate_add_habit_kind,
             7: _migrate_add_spare_days,
+            8: _migrate_add_postponed_to,
+            9: _migrate_add_finance_enabled,
         }
         for target in range(version + 1, CURRENT_SCHEMA_VERSION + 1):
             migration = migrations.get(target)

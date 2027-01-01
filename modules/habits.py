@@ -48,6 +48,7 @@ STATUS_PROGRESS = "progress"
 STATUS_SKIPPED = "skipped"
 STATUS_FROZEN = "frozen"
 STATUS_RELAPSE = "relapse"
+STATUS_POSTPONED = "postponed"  # задача перенесена «на завтра»
 
 HABIT_FIELDS = {
     "title",
@@ -64,6 +65,7 @@ HABIT_FIELDS = {
     "remind_times",
     "part_of_day",
     "is_archived",
+    "postponed_to",
 }
 
 # Готовые шаблоны привычек для быстрого старта.
@@ -236,10 +238,27 @@ async def _count_done(habit_id: int, start: date, end: date) -> int:
 
 
 async def habits_for_date(user_id: int, target: date) -> list[dict]:
-    """Записи (привычки и задачи), запланированные на дату (с учётом weekly_target)."""
+    """Записи (привычки и задачи), запланированные на дату (с учётом weekly_target).
+
+    Перенесённые задачи (``postponed_to``): показываем в день переноса (даже если
+    он вне расписания) и скрываем в день, с которого перенесли; просроченный
+    перенос снимаем лениво.
+    """
     habits = await get_habits(user_id)
+    iso = target.isoformat()
+    next_iso = (target + timedelta(days=1)).isoformat()
     result = []
     for habit in habits:
+        postponed = str(habit.get("postponed_to") or "")
+        if postponed:
+            if postponed < iso:
+                await update_habit(user_id, habit["id"], postponed_to="")
+                postponed = ""
+            elif postponed == iso:
+                result.append(habit)
+                continue
+            elif postponed == next_iso:
+                continue  # это день, с которого экземпляр перенесён на завтра
         if habit["schedule_type"] == WEEKLY_TARGET:
             week_start = target - timedelta(days=target.weekday())
             done = await _count_done(habit["id"], week_start, week_start + timedelta(days=6))
@@ -248,6 +267,44 @@ async def habits_for_date(user_id: int, target: date) -> list[dict]:
         elif is_scheduled_on(habit, target):
             result.append(habit)
     return result
+
+
+async def postpone_task(user_id: int, habit_id: int, log_date: str) -> str:
+    """Перенести задачу «на завтра» — то же время напоминания (``remind_times``).
+
+    Разовая задача сдвигает свою дату (``schedule_value``), периодическая получает
+    разовое исключение ``postponed_to`` — общее расписание не меняется. За дату
+    переноса ставится лог ``postponed``: глушит повторные напоминания в этот день
+    и защищает от двойного нажатия. Возвращает ISO-дату нового срока.
+    """
+    habit = await get_habit(user_id, habit_id)
+    if habit is None:
+        raise ValueError("Задача не найдена")
+    if habit.get("kind", KIND_HABIT) == KIND_HABIT:
+        raise ValueError("Перенос доступен только для задач")
+    existing = await get_log(habit_id, log_date)
+    if existing and existing["status"] == STATUS_POSTPONED:
+        # Уже переносили с этой даты — повторный клик не сдвигает ещё на день.
+        if habit["schedule_type"] == ONCE:
+            return str(habit["schedule_value"])
+        return str(habit.get("postponed_to") or "")
+    try:
+        base = date.fromisoformat(log_date)
+    except ValueError as exc:
+        raise ValueError("Некорректная дата переноса") from exc
+    if habit["schedule_type"] == ONCE:
+        # Смещаем от фактической даты задачи (клик по «вчерашнему» напоминанию).
+        try:
+            base = max(base, date.fromisoformat(str(habit["schedule_value"])))
+        except (ValueError, TypeError):
+            pass
+    target_iso = (base + timedelta(days=1)).isoformat()
+    if habit["schedule_type"] == ONCE:
+        await update_habit(user_id, habit_id, schedule_value=target_iso)
+    else:
+        await update_habit(user_id, habit_id, postponed_to=target_iso)
+    await log_habit(user_id, habit_id, log_date, STATUS_POSTPONED)
+    return target_iso
 
 
 # --------------------------- Логи ---------------------------
@@ -293,6 +350,9 @@ async def log_habit(
             (habit_id, user_id, log_date, value, status, note, auto),
         )
     assert (updated := await get_log(habit_id, log_date)) is not None
+    # Отметка в день переноса закрывает перенесённый экземпляр — снимаем исключение.
+    if status in (STATUS_DONE, STATUS_SKIPPED) and str(habit.get("postponed_to") or "") == log_date:
+        await update_habit(user_id, habit_id, postponed_to="")
     return updated
 
 
@@ -738,7 +798,7 @@ async def habits_due_now(user_id: int, local_dt: datetime | None = None) -> list
         if hhmm not in habit["remind_times"]:
             continue
         log = await get_log(habit["id"], target.isoformat())
-        if log and log["status"] in (STATUS_DONE, STATUS_FROZEN, STATUS_SKIPPED):
+        if log and log["status"] in (STATUS_DONE, STATUS_FROZEN, STATUS_SKIPPED, STATUS_POSTPONED):
             continue
         value = int(log["value"]) if log else 0
         if habit["habit_type"] == COUNTER and value >= int(habit["target_value"]):

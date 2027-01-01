@@ -27,7 +27,7 @@ async def _safe_send(bot: Bot, chat_id: int, text: str, reply_markup=None) -> No
         logger.warning("Не удалось отправить сообщение %s: %s", chat_id, exc)
 
 
-async def _send_morning(bot: Bot, user_id: int, period: str) -> None:
+async def _send_morning(bot: Bot, user_id: int, period: str, finance_on: bool = True) -> None:
     db = get_db()
     if not await db.mark_notified(user_id, "morning", period):
         return
@@ -40,7 +40,8 @@ async def _send_morning(bot: Bot, user_id: int, period: str) -> None:
     async def _send(text: str) -> None:
         await _safe_send(bot, user_id, text)
 
-    await notifications.dispatch_alerts(user_id, month, _send)
+    if finance_on:
+        await notifications.dispatch_alerts(user_id, month, _send)
 
 
 async def _send_evening(bot: Bot, user_id: int, period: str) -> None:
@@ -63,7 +64,9 @@ async def _send_habit_reminders(bot: Bot, user_id: int, local_dt: datetime) -> N
             value = int(log["value"]) if log else 0
             progress = f" ({value}/{int(habit['target_value'] or 1)})"
         text = f"🔔 Напоминание: {habit['icon']} <b>{habit['title']}</b>{progress}"
-        kb = keyboards.habit_actions(habit["id"], period, habit["habit_type"] == habits.COUNTER)
+        kb = keyboards.habit_actions(
+            habit["id"], period, habit["habit_type"] == habits.COUNTER, habit["kind"]
+        )
         await _safe_send(bot, user_id, text, kb)
 
 
@@ -139,6 +142,7 @@ async def tick(bot: Bot) -> None:
     for user in users:
         user_id = int(user["user_id"])
         tz_name = user["timezone"] or settings.timezone
+        finance_on = bool(user["finance_enabled"]) if "finance_enabled" in user.keys() else True
         local = local_now(tz_name)
         hhmm = local.strftime("%H:%M")
         period = local.date().isoformat()
@@ -150,7 +154,7 @@ async def tick(bot: Bot) -> None:
         try:
             await _reconcile_spares(user_id, period)
             if hhmm == morning_time:
-                await _send_morning(bot, user_id, period)
+                await _send_morning(bot, user_id, period, finance_on)
             if hhmm == evening_time:
                 await _send_evening(bot, user_id, period)
                 if local.weekday() == 6:  # воскресенье
@@ -158,8 +162,9 @@ async def tick(bot: Bot) -> None:
             # В тихие часы не шлём напоминания/алерты (брифинг и чек-ин — на границах окна).
             if not quiet:
                 await _send_habit_reminders(bot, user_id, local)
-                await _send_recurring_reminders(bot, user_id)
-                await _check_budget_alerts(bot, user_id, local)
+                if finance_on:
+                    await _send_recurring_reminders(bot, user_id)
+                    await _check_budget_alerts(bot, user_id, local)
         except Exception as exc:  # noqa: BLE001
             logger.exception("Ошибка tick для пользователя %s: %s", user_id, exc)
             await error_reporter.report_error("scheduler", exc)

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d1117">
   <title>LOPS — Life Ops</title>
-  <link rel="stylesheet" href="/static/style.css?v=53">
+  <link rel="stylesheet" href="/static/style.css?v=55">
   <!-- telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и
        подключается в конце body перед app.js: telegram.org может быть
        недоступен у клиента, локальная копия грузится с нашего домена. -->
@@ -126,7 +126,11 @@
         <div class="card">
           <h2>Бюджет и время</h2>
           <form id="settings-form" class="col">
-            <label>Месячный бюджет, ₽
+            <label class="check-row">
+              <input id="set-finance" type="checkbox">
+              <span>Финансы (раздел, траты и уведомления бота)</span>
+            </label>
+            <label id="budget-row">Месячный бюджет, ₽
               <input id="set-budget" type="number" step="0.01" inputmode="decimal">
             </label>
             <label>Часовой пояс
@@ -202,6 +206,6 @@
   </div>
 
   <script src="/static/telegram-web-app.js"></script>
-  <script src="/static/app.js?v=53"></script>
+  <script src="/static/app.js?v=55"></script>
 </body>
 </html>

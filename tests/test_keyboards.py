@@ -27,6 +27,20 @@ def test_start_keyboard_has_sections_without_report() -> None:
     assert "nav:report" not in cb
 
 
+def test_start_keyboard_hides_finance_when_disabled() -> None:
+    cb = _callbacks(keyboards.start_keyboard(finance_on=False))
+    assert "nav:today" in cb
+    assert "nav:food" in cb
+    assert "nav:balance" not in cb
+    assert "nav:stats" not in cb
+    assert "nav:debts" not in cb
+
+
+def test_today_keyboard_none_when_finance_disabled() -> None:
+    assert keyboards.today_keyboard(finance_on=False) is None
+    assert keyboards.today_keyboard(finance_on=True) is not None
+
+
 def test_keyboards_have_no_webapp_button() -> None:
     # Inline-кнопка «Открыть дашборд» удалена из всех клавиатур.
     for factory in (

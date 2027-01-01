@@ -25,6 +25,7 @@ async def me(user: TelegramUser = Depends(get_current_user)) -> dict:
         "timezone": row["timezone"],
         "morning_time": row["morning_time"],
         "evening_time": row["evening_time"],
+        "finance_enabled": bool(row["finance_enabled"]),
         "is_admin": admin_id is not None and user.id == admin_id,
     }
 

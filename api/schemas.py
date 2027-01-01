@@ -116,6 +116,7 @@ class SettingsIn(BaseModel):
     timezone: str | None = None
     morning_time: str | None = None
     evening_time: str | None = None
+    finance_enabled: bool | None = None
 
 
 # --------------------------- Питание / КБЖУ ---------------------------

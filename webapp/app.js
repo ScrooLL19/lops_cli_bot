@@ -1,7 +1,7 @@
 /* LOPS — фронтенд Mini App (Vanilla JS, SVG-графики, UX-фишки) */
 
 let tg = window.Telegram?.WebApp || null;
-const state = { tab: "today", me: null, categories: [], habits: [], selectedHabitId: null, calMonth: null, templates: [], txPage: 0, selectedDate: null, dayItems: [] };
+const state = { tab: "today", me: null, categories: [], habits: [], calMonth: null, templates: [], txPage: 0, selectedDate: null, dayItems: [] };
 
 // telegram-web-app.js хостится локально (webapp/telegram-web-app.js) и подключается
 // синхронно в index.html — это убирает зависимость от доступности telegram.org.
@@ -98,46 +98,6 @@ function confirmDialog(message, onConfirm) {
   } else if (window.confirm(message)) {
     onConfirm();
   }
-}
-
-// Свайп влево по строке раскрывает кнопки действий (удаление/повтор).
-function attachSwipe(scope) {
-  scope.querySelectorAll(".swipeable").forEach((el) => {
-    if (el.dataset.swipeReady) return;
-    const track = el.querySelector(".swipe-row");
-    const actions = el.querySelector(".swipe-actions");
-    if (!track || !actions) return;
-    el.dataset.swipeReady = "1";
-    const width = () => actions.offsetWidth || 96;
-    let sx = 0, sy = 0, dx = 0, open = false, active = false, horiz = null;
-    const apply = (x) => { track.style.transform = `translateX(${x}px)`; };
-    const close = () => { open = false; apply(0); };
-    el._closeSwipe = close;
-    track.addEventListener("touchstart", (e) => {
-      sx = e.touches[0].clientX; sy = e.touches[0].clientY; dx = 0; active = true; horiz = null;
-    }, { passive: true });
-    track.addEventListener("touchmove", (e) => {
-      if (!active) return;
-      const ax = e.touches[0].clientX - sx;
-      const ay = e.touches[0].clientY - sy;
-      if (horiz === null) {
-        if (Math.abs(ax) < 6 && Math.abs(ay) < 6) return;
-        horiz = Math.abs(ax) > Math.abs(ay);
-      }
-      if (!horiz) return;
-      const base = open ? -width() : 0;
-      dx = Math.max(-width(), Math.min(0, base + ax));
-      apply(dx);
-      if (e.cancelable) e.preventDefault();
-    }, { passive: false });
-    const finish = () => {
-      if (!active) return;
-      active = false;
-      if (horiz) { open = dx < -width() / 2; apply(open ? -width() : 0); }
-    };
-    track.addEventListener("touchend", finish);
-    track.addEventListener("touchcancel", finish);
-  });
 }
 
 function initDataFromHash() {
@@ -517,6 +477,23 @@ function dayCardHTML(item) {
 
 /* --------------------------- Вкладки --------------------------- */
 
+function financeOn() {
+  // undefined (me ещё не загружен) считаем включённым — дефолт схемы = 1.
+  return !state.me || state.me.finance_enabled !== false;
+}
+
+// Скрыть/показать всё, что связано с финансами: вкладку и финансовые карточки.
+function applyFinanceVisibility() {
+  const on = financeOn();
+  document
+    .querySelector('.tabbtn[data-tab="finance"]')
+    ?.classList.toggle("hidden", !on);
+  $("#today-budget")?.classList.toggle("hidden", !on);
+  $("#today-recurring")?.closest(".card")?.classList.toggle("hidden", !on);
+  $("#budget-row")?.classList.toggle("hidden", !on);
+  if (!on && state.tab === "finance") switchTab("today");
+}
+
 function switchTab(tab) {
   state.tab = tab;
   $$(".tab").forEach((el) => el.classList.add("hidden"));
@@ -561,7 +538,7 @@ async function renderToday() {
   }
 
   // Карточка бюджета: факт выбранного дня против дневного лимита + месяц.
-  const b = data.budget;
+  const b = data.budget || {};
   const st = data.spent_today || { expense: 0, income: 0, count: 0 };
   const dayLimit = b.per_day;
   const daySpent = st.expense;
@@ -569,14 +546,17 @@ async function renderToday() {
   const dayPct = dayLimit ? Math.min(Math.round((daySpent / dayLimit) * 100), 100) : 0;
   const dayCls = dayPct >= 100 ? "danger" : dayPct >= 80 ? "warn" : "success";
   const monthCls = b.percent >= 100 ? "danger" : b.percent >= 80 ? "warn" : "success";
-  $("#today-budget").classList.remove("skeleton");
-  $("#today-budget").innerHTML = `
-    <h2>Траты ${dayWord}</h2>
-    <div class="big">${fmt(daySpent)}</div>
-    <div class="muted">дневной лимит ${fmt(dayLimit)} · остаток ${fmt(dayLeft)}</div>
-    <div class="progress ${dayCls}"><span style="width:${dayPct}%"></span></div>
-    <div class="muted" style="margin-top:8px">За месяц: ${fmt(b.spent)} из ${fmt(b.budget)} (${b.percent}%)</div>
-    <div class="progress ${monthCls}"><span style="width:${Math.min(b.percent, 100)}%"></span></div>`;
+  $("#today-budget").classList.toggle("hidden", !financeOn());
+  if (financeOn()) {
+    $("#today-budget").classList.remove("skeleton");
+    $("#today-budget").innerHTML = `
+      <h2>Траты ${dayWord}</h2>
+      <div class="big">${fmt(daySpent)}</div>
+      <div class="muted">дневной лимит ${fmt(dayLimit)} · остаток ${fmt(dayLeft)}</div>
+      <div class="progress ${dayCls}"><span style="width:${dayPct}%"></span></div>
+      <div class="muted" style="margin-top:8px">За месяц: ${fmt(b.spent)} из ${fmt(b.budget)} (${b.percent}%)</div>
+      <div class="progress ${monthCls}"><span style="width:${Math.min(b.percent, 100)}%"></span></div>`;
+  }
 
   // Карточка питания: КБЖУ выбранного дня против нормы + вода.
   const n = data.nutrition || {};
@@ -641,9 +621,11 @@ async function renderToday() {
   }));
 
   // Долги со сроком: показываем карточку только при наличии ближайших/просроченных.
-  const debts = data.debts || [];
+  const debts = (data.debts || []) ;
   const debtsCard = $("#today-debts");
-  if (debts.length) {
+  if (!financeOn()) {
+    debtsCard.classList.add("hidden");
+  } else if (debts.length) {
     debtsCard.classList.remove("hidden");
     debtsCard.innerHTML = `<h2>Долги со сроком</h2>` + debts.map((d) => {
       const dir = d.direction === "i_owe" ? "я должен" : "мне должны";
@@ -662,10 +644,16 @@ async function renderToday() {
     debtsCard.classList.add("hidden");
   }
 
-  $("#today-recurring").innerHTML = `<h2>Ближайшие платежи</h2>` + (data.recurring.length ? data.recurring.map((r) => `
+  const recCard = $("#today-recurring").closest(".card");
+  if (financeOn()) {
+    recCard?.classList.remove("hidden");
+    $("#today-recurring").innerHTML = `<h2>Ближайшие платежи</h2>` + (data.recurring.length ? data.recurring.map((r) => `
     <div class="list-item"><div class="grow"><div class="title">${esc(r.title)}</div>
     <div class="sub">${r.days_left === 0 ? "сегодня" : "через " + r.days_left + " дн."}</div></div>
     <span class="amount-expense">${fmt(r.amount)}</span></div>`).join("") : '<div class="muted">Платежей нет</div>');
+  } else {
+    recCard?.classList.add("hidden");
+  }
 
   setTopDate(sel);
 }
@@ -675,6 +663,7 @@ async function renderToday() {
 const TX_PAGE = 10;
 
 async function renderFinance() {
+  if (!financeOn()) return;
   const month = new Date().toISOString().slice(0, 7);
   const page = state.txPage || 0;
   const [analytics, forecast, trend, txs, templates, debts] = await Promise.all([
@@ -813,6 +802,7 @@ async function openTxSheet(type = "expense") {
       ${type === "expense" ? '<button type="button" id="tx-manage-tpl" class="ghost">⚙️ Управление шаблонами</button>' : ""}
     </form>`;
   $("#sheet").classList.remove("hidden");
+  ddInit("tx-cat"); // Без инициализации дропдаун «мертв»: категория не выбирается кликом.
   $$("#sheet-content [data-tpl]").forEach((b) => b.addEventListener("click", () => {
     const t = (state.templates || []).find((x) => String(x.id) === b.dataset.tpl);
     if (!t) return;
@@ -862,17 +852,6 @@ function renderLimits(limits) {
 function renderTemplates(templates) {
   // Блок «Быстрые шаблоны» убран с экрана — шаблоны показываются чипами внутри формы добавления.
   state.templates = templates;
-}
-
-async function useTemplate(id) {
-  const t = state.templates.find((x) => x.id === id);
-  if (!t) return;
-  await api("/api/transactions", {
-    method: "POST",
-    body: JSON.stringify({ amount: t.amount / 100, comment: t.title, category_id: t.category_id, type: "expense" }),
-  });
-  haptic("medium"); toast(`Добавлено: ${t.title}`);
-  await renderFinance();
 }
 
 async function openCategoriesSheet() {
@@ -935,6 +914,7 @@ function openCategorySheet(cat = null) {
       <button type="submit" class="primary">${isEdit ? "Сохранить" : "Создать"}</button>
     </form>`;
   $("#sheet").classList.remove("hidden");
+  segInit("cat-type"); // Без инициализации сегменты Расход/Доход не переключаются.
   $$("#cat-form .icon-opt").forEach((b) => b.addEventListener("click", () => {
     chosenIcon = b.dataset.icon;
     $$("#cat-form .icon-opt").forEach((x) => x.classList.toggle("active", x === b));
@@ -1006,6 +986,7 @@ async function openTemplateSheet() {
       <button type="submit" class="primary">Создать</button>
     </form>`;
   $("#sheet").classList.remove("hidden");
+  ddInit("tpl-cat"); // Без инициализации категория шаблона не выбирается кликом.
   $$("#tpl-form .icon-opt").forEach((b) => b.addEventListener("click", () => {
     chosenIcon = b.dataset.icon;
     $$("#tpl-form .icon-opt").forEach((x) => x.classList.toggle("active", x === b));
@@ -1098,10 +1079,13 @@ async function renderHabits() {
 async function renderSettings() {
   const me = await api("/api/me");
   state.me = me;
+  $("#set-finance").checked = me.finance_enabled !== false;
+  $("#budget-row").classList.toggle("hidden", !$("#set-finance").checked);
   $("#set-budget").value = (me.monthly_budget / 100).toFixed(2);
   $("#set-tz").value = me.timezone;
   $("#set-morning").value = me.morning_time;
   $("#set-evening").value = me.evening_time;
+  applyFinanceVisibility();
 
   const ver = await api("/api/system/version");
   $("#about").textContent = `Версия ${ver.version} · ${ver.commit || "—"}`;
@@ -1291,7 +1275,6 @@ function openHabitActionsSheet(h) {
     if (act === "delete") {
       confirmDialog(`Удалить привычку «${h.title}»?`, async () => {
         await api(`/api/habits/${h.id}`, { method: "DELETE" });
-        if (state.selectedHabitId === h.id) state.selectedHabitId = null;
         $("#sheet").classList.add("hidden");
         haptic("medium"); toast("Привычка удалена"); renderHabits();
       });
@@ -1808,6 +1791,7 @@ function openRecurringSheet() {
       <button type="submit" class="primary">Добавить</button>
     </form>`;
   $("#sheet").classList.remove("hidden");
+  segInit("rec-type"); // Без инициализации регулярный доход создать нельзя.
   $("#rec-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     await api("/api/recurring", {
@@ -2014,6 +1998,7 @@ async function openNutritionAddSheet() {
     $("#nut-c").value = (p.carbs * factor).toFixed(1);
   };
   ddInit("nut-product", applyProduct);
+  segInit("nut-meal"); // Без инициализации вся еда пишется как «Завтрак».
   $("#nut-weight").addEventListener("input", applyProduct);
 
   $("#nut-form").addEventListener("submit", async (e) => {
@@ -2275,6 +2260,7 @@ function openDebtSheet() {
       <button type="submit" class="primary">Добавить</button>
     </form>`;
   $("#sheet").classList.remove("hidden");
+  segInit("debt-dir"); // Без инициализации долг «Я должен» создать нельзя.
   $("#debt-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     await api("/api/debts", {
@@ -2405,10 +2391,18 @@ function setupHandlers() {
         timezone: $("#set-tz").value,
         morning_time: $("#set-morning").value,
         evening_time: $("#set-evening").value,
+        finance_enabled: $("#set-finance").checked,
       }),
     });
+    if (state.me) state.me.finance_enabled = $("#set-finance").checked;
+    $("#budget-row").classList.toggle("hidden", !$("#set-finance").checked);
+    applyFinanceVisibility();
     haptic("medium"); toast("Настройки сохранены");
   });
+
+  $("#set-finance").addEventListener("change", () =>
+    $("#budget-row").classList.toggle("hidden", !$("#set-finance").checked)
+  );
 
   $$("#sheet [data-close]").forEach((el) => el.addEventListener("click", () => $("#sheet").classList.add("hidden")));
 }
@@ -2437,6 +2431,9 @@ async function init() {
   if (!(tg?.initData || initDataFromHash())) {
     toast("Откройте дашборд кнопкой в боте", true);
   }
+  // Заранее подтягиваем профиль: от него зависит видимость финансового раздела.
+  try { state.me = await api("/api/me"); } catch (_) {}
+  applyFinanceVisibility();
   await loadTab("today");
   maybeOnboard();
 }
@@ -2453,7 +2450,7 @@ function maybeOnboard() {
     <div class="col">
       <div class="onb"><b>🏠 Сегодня</b> — дневной лимит и привычки на сегодня.</div>
       <div class="onb"><b>💰 Финансы</b> — траты, категории и лимиты, шаблоны, экспорт в Excel.</div>
-      <div class="onb"><b>✅ Привычки</b> — тап по привычке переключает календарь, «✏️» — редактирование, долгий тап — действия.</div>
+      <div class="onb"><b>✅ Привычки</b> — выполнение и шаги отмечаются прямо на карточке, редактирование и прочие действия — по кнопке «⋮».</div>
       <div class="onb"><b>🍽 Питание</b> — дневник КБЖУ, вода и вес: следите за нормой и прогрессом.</div>
       <div class="onb"><b>⚙️ Настройки</b> — бюджет, таймзона, время брифингов.</div>
       <div class="muted">Быстрый ввод трат — прямо в чат бота: <code>350 кофе</code>.</div>

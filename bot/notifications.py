@@ -44,11 +44,12 @@ async def format_morning_briefing(
     """
     user = await _user_row(user_id)
     tz_name = user["timezone"] if user else "UTC"
+    finance_on = bool(user["finance_enabled"]) if user else True
     today = local_now(tz_name).date().isoformat()
 
     checklist = await habits.today_checklist(user_id)
-    budget = await finance.daily_budget(user_id)
-    recurring = await finance.upcoming_recurring(user_id, days=3)
+    budget = await finance.daily_budget(user_id) if finance_on else None
+    recurring = await finance.upcoming_recurring(user_id, days=3) if finance_on else []
 
     lines = ["☀️ <b>Доброе утро! План на день</b>", ""]
     if checklist:
@@ -72,26 +73,32 @@ async def format_morning_briefing(
         lines.append("— Привычек на сегодня нет.")
     lines.append("")
 
-    lines.append("💰 <b>Бюджет:</b>")
-    lines.append(f"• Лимит на день: <b>{finance.format_money(budget['per_day'])}</b>")
-    lines.append(
-        f"• Потрачено за месяц: {finance.format_money(budget['spent'])} из "
-        f"{finance.format_money(budget['budget'])} ({budget['percent']}%)"
-    )
-    lines.append("")
+    if finance_on:
+        lines.append("💰 <b>Бюджет:</b>")
+        lines.append(f"• Лимит на день: <b>{finance.format_money(budget['per_day'])}</b>")
+        lines.append(
+            f"• Потрачено за месяц: {finance.format_money(budget['spent'])} из "
+            f"{finance.format_money(budget['budget'])} ({budget['percent']}%)"
+        )
+        lines.append("")
 
-    if recurring:
-        lines.append("📅 <b>Ближайшие платежи:</b>")
-        for item in recurring:
-            when = "сегодня" if item["days_left"] == 0 else f"через {item['days_left']} дн."
-            lines.append(f"• {item['title']} — {finance.format_money(int(item['amount']))} ({when})")
+        if recurring:
+            lines.append("📅 <b>Ближайшие платежи:</b>")
+            for item in recurring:
+                when = "сегодня" if item["days_left"] == 0 else f"через {item['days_left']} дн."
+                lines.append(
+                    f"• {item['title']} — {finance.format_money(int(item['amount']))} ({when})"
+                )
 
     morning_pending = [
         item
         for item in checklist
         if habits.matches_part_of_day(item, habits.MORNING)
         and not habits.is_completed(item, item.get("log"))
-        and not (item.get("log") and item["log"]["status"] == habits.STATUS_SKIPPED)
+        and not (
+            item.get("log")
+            and item["log"]["status"] in (habits.STATUS_SKIPPED, habits.STATUS_POSTPONED)
+        )
     ]
     if morning_pending:
         lines.append("")
@@ -114,10 +121,11 @@ async def format_evening_checkin(
     """
     user = await _user_row(user_id)
     tz_name = user["timezone"] if user else "UTC"
+    finance_on = bool(user["finance_enabled"]) if user else True
     today = local_now(tz_name).date().isoformat()
 
     checklist = await habits.today_checklist(user_id)
-    spent = await _today_spending(user_id, tz_name)
+    spent = await _today_spending(user_id, tz_name) if finance_on else 0
 
     lines = ["🌙 <b>Вечерний чек-ин</b>", ""]
     pending: list[dict] = []
@@ -129,7 +137,7 @@ async def format_evening_checkin(
             value = int(log.get("value") or 0)
             target = int(item.get("target_value") or 1)
             done = habits.is_completed(item, item.get("log"))
-            skipped = log.get("status") == habits.STATUS_SKIPPED
+            skipped = log.get("status") in (habits.STATUS_SKIPPED, habits.STATUS_POSTPONED)
             if done:
                 mark = "✅"
             elif skipped:
@@ -162,7 +170,8 @@ async def format_evening_checkin(
     else:
         lines.append("🎉 Все привычки на сегодня закрыты!")
     lines.append("")
-    lines.append(f"💸 Потрачено за сегодня: <b>{finance.format_money(spent)}</b>")
+    if finance_on:
+        lines.append(f"💸 Потрачено за сегодня: <b>{finance.format_money(spent)}</b>")
 
     return "\n".join(lines), keyboards.checkin_keyboard(pending, today, "chk")
 

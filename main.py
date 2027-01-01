@@ -127,9 +127,8 @@ async def _notify_startup(bot: Bot, webapp_url: str) -> None:
 
     async def _send_help() -> None:
         # Приветствие и справка — тот же текст, что и по команде /help.
-        await bot.send_message(
-            admin_id, handlers.HELP_TEXT, reply_markup=keyboards.start_keyboard()
-        )
+        text, kb = await handlers.help_message(admin_id)
+        await bot.send_message(admin_id, text, reply_markup=kb)
 
     try:
         await _retry(_send_header)

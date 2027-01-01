@@ -109,6 +109,12 @@ FINANCE_OFF_TEXT = (
 )
 
 
+async def help_message(user_id: int):
+    """Приветствие/справка с учётом флага финансов: ``(текст, клавиатура)``."""
+    finance_on = await _finance_on(user_id)
+    return _help_text(finance_on), keyboards.start_keyboard(finance_on)
+
+
 async def _maybe_alert_limits(user_id: int, message: Message) -> None:
     """Отправить алерты 80/100 по бюджету и лимитам категорий (идемпотентно)."""
     from core.timeutil import local_now
